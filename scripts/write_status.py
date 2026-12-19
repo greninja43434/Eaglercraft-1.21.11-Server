@@ -4,7 +4,6 @@ import datetime
 import json
 import os
 import platform
-import re
 
 
 def load_json(value):
@@ -36,19 +35,29 @@ def cpu_model():
     return platform.processor() or "unknown"
 
 
+state = (os.environ.get("STATE", "online").strip() or "online").lower()
 java_addr = os.environ.get("JAVA_ADDR", "").strip()
-web_url = os.environ.get("WEB_URL", "").strip()
+web_url = os.environ.get("WEB_URL", "").strip().rstrip("/")
+online = state == "online" and bool(java_addr)
+if not online:
+    java_addr = ""
+    web_url = ""
+
 raw_url = f"http://{java_addr}/" if java_addr else ""
-java_ping = load_json(os.environ.get("JAVA_PING", "")) or {}
-local_ping = load_json(os.environ.get("LOCAL_PING", "")) or {}
-web_http = os.environ.get("WEB_HTTP", "").strip()
-web_https_http = os.environ.get("WEB_HTTPS_HTTP", "").strip()
-out_dir = os.environ.get("OUT_DIR", "/tmp/mc-public")
+checks = None
+if online:
+    checks = {
+        "public_java_ping": load_json(os.environ.get("JAVA_PING", "")),
+        "public_java_login_test": load_json(os.environ.get("LOGIN_TEST", "")),
+        "local_java_ping": load_json(os.environ.get("LOCAL_PING", "")),
+        "raw_http_status": os.environ.get("WEB_HTTP", "").strip() or None,
+        "https_http_status": os.environ.get("WEB_HTTPS_HTTP", "").strip() or None,
+    }
 
 now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
-addr_host, _, addr_port = java_addr.partition(":")
-
 status = {
+    "state": "online" if online else state,
+    "online": online,
     "updated_at": now,
     "java_address": java_addr,
     "web_url": f"{web_url}/" if web_url else "",
@@ -63,12 +72,7 @@ status = {
         "browser_https": f"{web_url}/ (click WASM or JS)" if web_url else "",
         "browser_http": raw_url,
     },
-    "checks": {
-        "public_java_ping": java_ping,
-        "local_java_ping": local_ping,
-        "raw_http_status": web_http,
-        "https_http_status": web_https_http,
-    },
+    "checks": checks,
     "server": {
         "name": "Eaglercraft 1.21.11 Server",
         "proxy": "Velocity 3.5.0 with EaglerXServer and nLogin",
@@ -89,43 +93,57 @@ status = {
         "network": "GitHub Actions runner; Pinggy TCP tunnel; Cloudflare quick tunnel",
     },
     "run_url": os.environ.get("RUN_URL", ""),
-    "server_log_tail_url": os.environ.get("RUN_URL", ""),
     "note": (
-        "These public addresses change when a tunnel reconnects. "
+        "This file updates every minute on the 'status' branch. "
+        "The Java address changes when the free Pinggy tunnel reconnects (about every 60 minutes). "
         "GitHub Actions stops each job after about 6 hours; the next scheduled run starts a new server."
     ),
 }
 
-os.makedirs(out_dir, exist_ok=True)
+os.makedirs(os.environ.get("OUT_DIR", "/tmp/mc-public"), exist_ok=True)
+out_dir = os.environ.get("OUT_DIR", "/tmp/mc-public")
 with open(os.path.join(out_dir, "address.json"), "w", encoding="utf-8") as handle:
     json.dump(status, handle, indent=2)
     handle.write("\n")
 
-lines = [
-    "Eaglercraft 1.21.11 Server - public addresses",
-    f"Updated (UTC): {now}",
-    "",
-    f"Java Edition + raw Eaglercraft address: {java_addr or 'not ready yet'}",
-    f"Browser HTTPS URL: {web_url + '/' if web_url else 'not ready yet'}",
-    f"Browser HTTP URL: {raw_url or 'not ready yet'}",
-    "",
-    "How to join (Java 1.7 - 1.21.11):",
-    f"  1. Add server {java_addr or 'the address above'} in Minecraft.",
-    "  2. Join, then use /register <password> <password> and /login <password>.",
-    "",
-    "Browser: open the HTTPS URL, click WASM or JS, wait for the game to load,",
-    "then join the server shown in the list (the page points at the same host).",
-    "",
-    f"Public Java ping test: {json.dumps(java_ping)}",
-    f"Local Java ping test: {json.dumps(local_ping)}",
-    f"Raw HTTP status: {web_http or 'n/a'}; HTTPS HTTP status: {web_https_http or 'n/a'}",
+repo_url = f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}"
+lines = ["Eaglercraft 1.21.11 Server - status", f"Updated (UTC): {now}", f"State: {(status['state']).upper()}", ""]
+if online:
+    lines += [
+        f"Java Edition + raw Eaglercraft address: {java_addr}",
+        f"Browser HTTPS URL: {web_url + '/' if web_url else 'not ready yet'}",
+        f"Browser HTTP URL: {raw_url}",
+        "",
+        "How to join (Java 1.7 - 1.21.11):",
+        f"  1. Add server {java_addr} in Minecraft.",
+        "  2. Join, then use /register <password> <password> and /login <password>.",
+        "",
+        "Browser: open the HTTPS URL, click WASM or JS, wait for the game to load,",
+        "then join the server shown in the list (the page points at the same host).",
+        "",
+        "Checks:",
+        f"  Public Java ping: {json.dumps(checks['public_java_ping'])}",
+        f"  Public Java login test: {json.dumps(checks['public_java_login_test'])}",
+        f"  Raw HTTP status: {checks['raw_http_status'] or 'n/a'}; HTTPS HTTP status: {checks['https_http_status'] or 'n/a'}",
+    ]
+else:
+    if state == "starting":
+        lines += [
+            "The server is STARTING on GitHub Actions. The old address is no longer valid.",
+            "Wait about 1 to 2 minutes, then reload this file to get the new address.",
+        ]
+    else:
+        lines += [
+            "The server is OFFLINE right now. Old addresses do not work.",
+            "A new GitHub Actions run starts about every 5 hours. Reload this file later.",
+        ]
+
+lines += [
     "",
     "Specs: GitHub-hosted ubuntu-latest runner (public repo): 4 vCPU, 16 GB RAM, 14 GB SSD.",
-    f"Server max players: 500. Server log: {os.environ.get('RUN_URL', '')}",
-    "",
-    "Note: addresses change when a tunnel reconnects (Pinggy free tunnels last 60 minutes,",
-    "Cloudflare quick tunnels get a new name when they restart). Each GitHub Actions job",
-    "stops after about 6 hours and the schedule starts a new one about every 5 hours.",
+    "Server max players: 500. World resets on each restart.",
+    f"Server log and manual restart: {os.environ.get('RUN_URL', '')}",
+    f"Latest address: {repo_url}/blob/status/address.txt",
 ]
 with open(os.path.join(out_dir, "address.txt"), "w", encoding="utf-8") as handle:
     handle.write("\n".join(lines) + "\n")

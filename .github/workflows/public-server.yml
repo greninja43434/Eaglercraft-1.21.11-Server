@@ -46,8 +46,17 @@ jobs:
           echo "Disk: $(df -h / | awk 'NR==2 {print $2}')"
           java -version 2>&1 | head -n 1
 
+      - name: Install Java login test bot (optional)
+        timeout-minutes: 4
+        continue-on-error: true
+        run: |
+          mkdir -p /tmp/mc-bot
+          cd /tmp/mc-bot
+          npm init -y >/dev/null 2>&1
+          npm install mineflayer@4.39.1 --no-audit --no-fund
+
       - name: Start server and public tunnels
         env:
-          GH_TOKEN: ${{ github.token }}
+          STATUS_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: bash scripts/public-server.sh
