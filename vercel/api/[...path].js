@@ -108,7 +108,8 @@ module.exports = async function handler(req, res) {
     res.statusCode = 400;
     return res.end('Bad request');
   }
-  // After the Vercel rewrite, paths arrive as /api/<original path> (or /api/index for /).
+  // Vercel sends /api/<name> directly to this function. Static files and / are
+  // rewritten to single-segment names: root, app.js, style.css, status-bar.js.
   let sub = url.pathname.startsWith('/api/') ? url.pathname.slice(5) : url.pathname.slice(1);
   const isHead = req.method === 'HEAD';
 
@@ -120,7 +121,7 @@ module.exports = async function handler(req, res) {
     res.setHeader('Cache-Control', 'public, max-age=60');
     return res.end(js || '/* status bar unavailable */');
   }
-  if (sub === 'api/status' && req.method === 'GET') {
+  if (sub === 'status' && req.method === 'GET') {
     const raw = await fetchStatus();
     if (!raw) {
       res.statusCode = 502;
@@ -135,7 +136,7 @@ module.exports = async function handler(req, res) {
   // ---------------- proxy to the live panel
   const raw = await fetchStatus();
   const panel = raw && raw.state === 'online' && raw.panel_url ? String(raw.panel_url).replace(/\/+$/, '') : '';
-  const wantsHtml = sub === '' || sub === 'index' || sub === 'index.html';
+  const wantsHtml = sub === '' || sub === 'root' || sub === 'index';
   if (!panel) {
     if (wantsHtml && (req.method === 'GET' || isHead)) {
       const fallback = offlinePage(raw, raw ? '' : 'Could not read the server status from GitHub yet. Retrying...');
@@ -150,9 +151,9 @@ module.exports = async function handler(req, res) {
   }
 
   let upstreamPath;
-  if (sub === '' || sub === 'index' || sub === 'index.html') upstreamPath = '/';
-  else if (sub.startsWith('api/')) upstreamPath = '/' + sub; // api/login -> /api/login
-  else upstreamPath = '/' + sub; // app.js, style.css, ...
+  if (wantsHtml) upstreamPath = '/';
+  else if (sub === 'app.js' || sub === 'style.css') upstreamPath = '/' + sub;
+  else upstreamPath = '/api/' + sub; // login -> /api/login, overview -> /api/overview, ...
   const target = panel + upstreamPath + url.search;
 
   let body;

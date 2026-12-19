@@ -1,6 +1,8 @@
 {
   "rewrites": [
-    { "source": "/", "destination": "/api/index" },
-    { "source": "/:path+", "destination": "/api/:path+" }
+    { "source": "/", "destination": "/api/root" },
+    { "source": "/app.js", "destination": "/api/app.js" },
+    { "source": "/style.css", "destination": "/api/style.css" },
+    { "source": "/status-bar.js", "destination": "/api/status-bar.js" }
   ]
 }
