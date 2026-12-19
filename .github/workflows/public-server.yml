@@ -1,0 +1,53 @@
+name: Public Server
+
+# Runs the Eaglercraft 1.21.11 server on a GitHub-hosted runner and publishes the
+# public join addresses to the "status" branch (address.txt and address.json).
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/public-server.yml'
+      - 'startup.sh'
+      - 'scripts/**'
+      - 'server/**'
+      - 'velocity/**'
+      - 'limbo/**'
+  workflow_dispatch:
+  schedule:
+    # Restart about every 5 hours. A job can run for 6 hours at most.
+    - cron: '23 */5 * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: public-server
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Eaglercraft 1.21.11 server (Java + browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Show runner specs
+        run: |
+          echo "CPU: $(nproc) vCPU ($(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs))"
+          echo "Memory: $(free -h | awk '/^Mem:/ {print $2}')"
+          echo "Disk: $(df -h / | awk 'NR==2 {print $2}')"
+          java -version 2>&1 | head -n 1
+
+      - name: Start server and public tunnels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: bash scripts/public-server.sh

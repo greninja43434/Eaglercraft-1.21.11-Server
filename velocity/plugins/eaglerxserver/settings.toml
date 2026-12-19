@@ -43,7 +43,7 @@ tls_certificate_refresh_rate = 60
 # when viewed by another EaglercraftX players on the server instead of showing the
 # skin attached to their Java Edition username, but this property has also caused
 # plugins like ViaVersion to crash.
-enable_is_eagler_player_property = true
+enable_is_eagler_player_property = false
 # Default value is '' but was originally 'lax1dude', can be used to set the skin
 # to apply to EaglercraftX players when a player on Minecraft Java Edition sees
 # them in game. The value is the username or (dashed) UUID of a premium Minecraft

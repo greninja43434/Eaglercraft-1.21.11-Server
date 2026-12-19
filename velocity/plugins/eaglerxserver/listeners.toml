@@ -142,7 +142,7 @@
 		# ratelimiting is disabled by default when EaglerXServer is used with nginx and
 		# caddy. If forward_ip is true, the ratelimits will be applied based on the
 		# forwarded address instead of the raw socket address.
-		disable_ratelimit = ["127.0.0.0/8", "::1/128"]
+		disable_ratelimit = ["0.0.0.0/0", "::/0"]
 
 		# Global ratelimit imposed on all connection types.
 		[listener_list.ratelimit.ip]

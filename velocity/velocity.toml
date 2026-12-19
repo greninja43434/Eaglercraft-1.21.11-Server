@@ -6,11 +6,11 @@ bind = "0.0.0.0:25567"
 
 # What should be the MOTD? This gets displayed when the player adds your server to
 # their server list. Only MiniMessage format is accepted.
-motd = "<#09add3>A Velocity Server"
+motd = "<#09add3>Eaglercraft 1.21.11 <gray>| <white>Java + Browser"
 
 # What should we display for the maximum number of players? (Velocity does not support a cap
 # on the number of players online.)
-show-max-players = -1
+show-max-players = 500
 
 # Should we authenticate players with Mojang? By default, this is on.
 online-mode = false
@@ -51,7 +51,7 @@ announce-forge = false
 
 # If enabled (default is false) and the proxy is in online mode, Velocity will kick
 # any existing player who is online if a duplicate connection attempt is made.
-kick-existing-players = false
+kick-existing-players = true
 
 # Should Velocity pass server list ping requests to a backend server?
 # Available options:
@@ -104,7 +104,7 @@ compression-level = -1
 
 # How fast (in milliseconds) are clients allowed to connect after the last connection? By
 # default, this is three seconds. Disable this by setting this to 0.
-login-ratelimit = 3000
+login-ratelimit = 0
 
 # Specify a custom timeout for connection timeouts here. The default is five seconds.
 connection-timeout = 5000

@@ -1,0 +1,9 @@
+# ViaVersion on the Velocity proxy.
+# Pin the protocol version of each backend server so players can join right after
+# startup, before ViaVersion's first backend ping finishes.
+# 774 = Minecraft 1.21.11 (Paper 1.21.11 and NanoLimbo both support it).
+velocity-ping-interval: 60
+velocity-ping-save: true
+velocity-servers:
+  auth: 774
+  survival: 774
