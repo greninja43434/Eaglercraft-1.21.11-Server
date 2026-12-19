@@ -23,6 +23,7 @@ CLEANUP_DONE=0
 STATUS_WRITTEN=0
 ONLINE_PUBLISHED=0
 LAST_KEY=""
+LOGIN_KEY=""
 LAST_PUBLISH=0
 LAST_SUMMARY_KEY=""
 LAST_BACKUP_SIG=""
@@ -393,7 +394,10 @@ while true; do
             if [ -n "$web_url" ]; then
                 WEB_HTTPS_HTTP_RESULT="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${web_url}/" 2>/dev/null || true)"
             fi
-            run_login_test "$java_addr"
+            if [ "$java_addr" != "$LOGIN_KEY" ]; then
+                run_login_test "$java_addr"
+                LOGIN_KEY="$java_addr"
+            fi
         fi
 
         write_and_publish online "$java_addr" "$web_url" "$LOGIN_TEST_RESULT"
