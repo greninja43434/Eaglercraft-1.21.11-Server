@@ -99,7 +99,8 @@ status = {
     "note": (
         "This file updates every minute on the 'status' branch. "
         "The Java address changes when the free Pinggy tunnel reconnects (about every 60 minutes). "
-        "GitHub Actions stops each job after about 6 hours; the next scheduled run starts a new server."
+        "GitHub Actions stops each job after about 6 hours; the next run starts a new server with the saved world "
+        "from the 'world-data' branch (saved every 5 minutes and on clean stop)."
     ),
 }
 
