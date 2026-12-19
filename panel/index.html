@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SleepyPanel - Eaglercraft 1.21.11</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="auth" class="auth hidden">
+  <div class="auth-card">
+    <div class="brand-big"><span class="logo">S</span><div><h1>SleepyPanel</h1><p>Eaglercraft 1.21.11 control panel</p></div></div>
+    <div class="auth-tabs">
+      <button id="tabLogin" class="auth-tab active" type="button">Login</button>
+      <button id="tabRegister" class="auth-tab" type="button">Register</button>
+    </div>
+    <form id="authForm" autocomplete="off">
+      <label>Username<input id="authUser" name="username" maxlength="16" required placeholder="username"></label>
+      <label>Password<input id="authPass" name="password" type="password" required placeholder="password"></label>
+      <p id="authError" class="form-error hidden"></p>
+      <button id="authSubmit" class="btn primary wide" type="submit">Login</button>
+    </form>
+    <p class="auth-note" id="authNote">Login to your panel account.</p>
+  </div>
+</div>
+
+<div id="app" class="layout hidden">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">S</span><div><strong>SleepyPanel</strong><small>Eaglercraft 1.21.11</small></div></div>
+    <div class="side-title">My Servers</div>
+    <div id="serverList" class="server-list"></div>
+    <div class="side-box">
+      <div class="side-box-title">Network</div>
+      <div id="sideAddresses" class="side-addr">Loading...</div>
+    </div>
+    <div class="side-foot">
+      <div id="sideUser" class="side-user"></div>
+      <button id="logoutBtn" class="btn small" type="button">Logout</button>
+    </div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div><h1 id="pageTitle">Overview</h1><p id="pageSub" class="sub">Server overview and live resources</p></div>
+      <nav class="tabs" id="tabs">
+        <button class="tab active" data-tab="overview" type="button">Overview</button>
+        <button class="tab" data-tab="console" type="button">Console</button>
+        <button class="tab" data-tab="files" type="button">Files</button>
+        <button class="tab" data-tab="plugins" type="button">Plugins</button>
+      </nav>
+    </header>
+
+    <section id="view-overview" class="view">
+      <div class="grid stats" id="statCards"></div>
+      <div class="grid two">
+        <div class="card" id="addressCard"></div>
+        <div class="card" id="worldCard"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>My Servers</h2><span class="muted">Live stack on the GitHub runner</span></div>
+        <div class="server-cards" id="serverCards"></div>
+      </div>
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head"><h2>Processes</h2></div>
+          <div class="table-wrap"><table><thead><tr><th>Process</th><th>PID</th><th>CPU</th><th>Memory</th><th>Threads</th><th>Uptime</th></tr></thead><tbody id="procRows"></tbody></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Machine Specs</h2></div>
+          <div class="table-wrap"><table class="kv"><tbody id="specRows"></tbody></table></div>
+        </div>
+      </div>
+      <p id="overviewError" class="form-error hidden"></p>
+    </section>
+
+    <section id="view-console" class="view hidden">
+      <div class="card console-card">
+        <div class="card-head">
+          <div class="seg" id="consoleServers">
+            <button type="button" class="seg-btn active" data-cserver="paper">Paper</button>
+            <button type="button" class="seg-btn" data-cserver="velocity">Proxy</button>
+            <button type="button" class="seg-btn" data-cserver="all">All logs</button>
+          </div>
+          <label class="check"><input type="checkbox" id="autoScroll" checked> Auto-scroll</label>
+        </div>
+        <pre id="consoleOut" class="console"></pre>
+        <form id="cmdForm" class="cmd-row">
+          <span class="cmd-prompt">&gt;</span>
+          <input id="cmdInput" placeholder="Type a Paper console command (admin only), for example: say hello" autocomplete="off">
+          <button class="btn primary" type="submit" id="cmdSend">Send</button>
+        </form>
+        <p class="muted" id="consoleHint">Console commands go to the Paper server (admin only). Proxy and auth logs are view only.</p>
+      </div>
+    </section>
+
+    <section id="view-files" class="view hidden">
+      <div class="card">
+        <div class="card-head">
+          <div id="filePath" class="breadcrumb"></div>
+          <div class="btn-row">
+            <button class="btn small" id="newFileBtn" type="button">New file</button>
+            <button class="btn small" id="newDirBtn" type="button">New folder</button>
+            <button class="btn small primary" id="uploadBtn" type="button">Upload file</button>
+            <input type="file" id="uploadInput" hidden>
+          </div>
+        </div>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead><tbody id="fileRows"></tbody></table></div>
+        <p id="filesError" class="form-error hidden"></p>
+      </div>
+    </section>
+
+    <section id="view-plugins" class="view hidden">
+      <div class="grid two">
+        <div class="card">
+          <div class="card-head"><h2>Paper plugins</h2><button class="btn small primary" data-upload-dir="server/plugins" type="button">Upload plugin</button></div>
+          <p class="muted">Folder: <span class="mono">server/plugins</span></p>
+          <div class="table-wrap"><table><thead><tr><th>Plugin jar</th><th>Size</th><th>Modified</th><th></th></tr></thead><tbody id="paperPlugins"></tbody></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Proxy plugins</h2><button class="btn small primary" data-upload-dir="velocity/plugins" type="button">Upload plugin</button></div>
+          <p class="muted">Folder: <span class="mono">velocity/plugins</span></p>
+          <div class="table-wrap"><table><thead><tr><th>Plugin jar</th><th>Size</th><th>Modified</th><th></th></tr></thead><tbody id="velocityPlugins"></tbody></table></div>
+        </div>
+      </div>
+      <p class="muted panel-note">Uploaded plugins and edited files are saved to GitHub automatically, so they stay after a restart. A new jar loads when the server next starts (GitHub starts a new run about every 5 hours, or run the workflow by hand in Actions).</p>
+    </section>
+  </main>
+</div>
+
+<div id="editorModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head"><h2 id="editorTitle">Edit file</h2><button class="btn small" id="editorClose" type="button">Close</button></div>
+    <textarea id="editorText" spellcheck="false"></textarea>
+    <div class="modal-foot"><span id="editorInfo" class="muted"></span><button class="btn primary" id="editorSave" type="button">Save</button></div>
+  </div>
+</div>
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Starts the Minecraft server stack, opens public tunnels and publishes the live
-# join addresses to the "status" branch. Used by .github/workflows/public-server.yml.
+# Starts the Minecraft server stack, opens public tunnels, runs the control panel
+# and publishes the live join addresses to the "status" branch.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -9,7 +9,8 @@ CLOUDFLARED_BIN="${CLOUDFLARED_BIN:-/tmp/cloudflared}"
 BOT_DIR="${BOT_DIR:-/tmp/mc-bot}"
 WORK="/tmp/mc-public"
 ADDR="$WORK/addrs"
-mkdir -p "$ADDR"
+STORE_DIR="$WORK/panel-store"
+mkdir -p "$ADDR" "$STORE_DIR/files"
 
 SERVER_LOG="$WORK/server.log"
 PINGGY_LOG="$WORK/pinggy.log"
@@ -17,17 +18,22 @@ PINGGY_CUR="$WORK/pinggy-current.log"
 CF_LOG="$WORK/cloudflared.log"
 TUNNEL_PIDS=()
 SERVER_PID=""
+PANEL_PID=""
 CLEANUP_DONE=0
 STATUS_WRITTEN=0
 ONLINE_PUBLISHED=0
 LAST_KEY=""
 LAST_PUBLISH=0
 LAST_SUMMARY_KEY=""
+LAST_BACKUP_SIG=""
+PANEL_URL_RESULT=""
 
 # Keep the GitHub token in a private, non-exported variable so the Java server,
-# ssh and cloudflared child processes never inherit it.
+# ssh, cloudflared and panel child processes never inherit it.
 PUBLISH_TOKEN="${STATUS_TOKEN:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}"
 unset STATUS_TOKEN GH_TOKEN GITHUB_TOKEN
+PANEL_ADMIN_PASSWORD_VALUE="${PANEL_ADMIN_PASSWORD:-}"
+unset PANEL_ADMIN_PASSWORD
 
 log() { echo "[public-server $(date -u +%H:%M:%S)] $*"; }
 
@@ -63,6 +69,7 @@ publish_status() {
 # write_and_publish <state> <java_addr> <web_url> <login_test_json>
 write_and_publish() {
     STATE="$1" JAVA_ADDR="${2:-}" WEB_URL="${3:-}" LOGIN_TEST="${4:-}" \
+        PANEL_URL="${PANEL_URL_RESULT:-}" \
         LOCAL_PING="${LOCAL_PING_RESULT:-}" JAVA_PING="${JAVA_PING_RESULT:-}" \
         WEB_HTTP="${WEB_HTTP_RESULT:-}" WEB_HTTPS_HTTP="${WEB_HTTPS_HTTP_RESULT:-}" \
         OUT_DIR="$WORK" python3 "$ROOT/scripts/write_status.py" || log "WARNING: could not write status files"
@@ -83,6 +90,9 @@ update_summary() {
         if [ -n "${2:-}" ]; then
             echo "| Browser HTTPS link | ${2}/ |"
         fi
+        if [ -n "${3:-}" ]; then
+            echo "| Control panel | ${3}/ |"
+        fi
         echo "| Browser raw HTTP link | http://${1}/ |"
         echo ""
         echo "Join with Java, then use \`/register <password> <password>\` and \`/login <password>\`."
@@ -102,15 +112,17 @@ cleanup() {
     for pid in "${TUNNEL_PIDS[@]:-}"; do
         [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
     done
-    for pidfile in "$ADDR/ssh.pid" "$ADDR/cf.pid"; do
-        if [ -f "$pidfile" ]; then
-            kill "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null || true
-        fi
+    for pidfile in "$ADDR"/*.pid; do
+        [ -f "$pidfile" ] && kill "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null || true
     done
+    if [ -n "$PANEL_PID" ]; then
+        kill "$PANEL_PID" 2>/dev/null || true
+    fi
     if [ -n "$SERVER_PID" ]; then
         kill -TERM -- "-$SERVER_PID" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null || true
     fi
     if [ "$STATUS_WRITTEN" = "1" ]; then
+        PANEL_URL_RESULT=""
         log "Server stopping; publishing offline status"
         write_and_publish offline "" "" ""
     fi
@@ -151,23 +163,25 @@ pinggy_loop() {
     done
 }
 
+# cloudflared_loop <name> <port> <addr_file> <log_file> <pid_file>
 cloudflared_loop() {
+    local name="$1" port="$2" addr_file="$3" log_file="$4" pid_file="$5"
     while true; do
-        rm -f "$ADDR/web"
+        rm -f "$addr_file"
         if [ ! -x "$CLOUDFLARED_BIN" ]; then
             sleep 30
             continue
         fi
-        log "Opening Cloudflare quick tunnel (HTTPS) to 127.0.0.1:25567..."
-        : > "$CF_LOG"
+        log "Opening Cloudflare quick tunnel ($name, HTTPS) to 127.0.0.1:$port..."
+        : > "$log_file"
         "$CLOUDFLARED_BIN" tunnel --no-autoupdate --protocol http2 \
-            --url "http://127.0.0.1:25567" > "$CF_LOG" 2>&1 &
+            --url "http://127.0.0.1:$port" > "$log_file" 2>&1 &
         local cf_pid=$!
-        echo "$cf_pid" > "$ADDR/cf.pid"
+        echo "$cf_pid" > "$pid_file"
         local url="" i
         for i in $(seq 1 75); do
-            url="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$CF_LOG" 2>/dev/null | head -1)"
-            if [ -n "$url" ] && grep -q "Registered tunnel connection" "$CF_LOG" 2>/dev/null; then
+            url="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$log_file" 2>/dev/null | head -1)"
+            if [ -n "$url" ] && grep -q "Registered tunnel connection" "$log_file" 2>/dev/null; then
                 break
             fi
             url=""
@@ -175,19 +189,71 @@ cloudflared_loop() {
             sleep 1
         done
         if [ -n "$url" ]; then
-            printf '%s\n' "$url" > "$ADDR/web.tmp" && mv "$ADDR/web.tmp" "$ADDR/web"
-            log "Cloudflare HTTPS tunnel up at $url"
+            printf '%s\n' "$url" > "${addr_file}.tmp" && mv "${addr_file}.tmp" "$addr_file"
+            log "Cloudflare $name tunnel up at $url"
         else
-            log "Cloudflare tunnel did not register; retrying."
+            log "Cloudflare $name tunnel did not register; retrying."
         fi
         wait "$cf_pid" 2>/dev/null || true
-        rm -f "$ADDR/web"
-        log "Cloudflare tunnel closed; reconnecting (new address)..."
+        rm -f "$addr_file"
+        log "Cloudflare $name tunnel closed; reconnecting (new address)..."
         sleep 3
     done
 }
 
-# Real Java Edition login test through the public address (needs the mineflayer bot).
+restore_panel_data() {
+    local tmp="$WORK/panel-restore"
+    rm -rf "$tmp"
+    if ! timeout 30 git clone -q --depth 1 --branch panel-data "https://github.com/${GITHUB_REPOSITORY}.git" "$tmp" 2>/dev/null; then
+        log "No panel-data branch yet; starting with fresh panel data"
+        return 0
+    fi
+    if [ -f "$tmp/panel-data.tar.gz" ]; then
+        if python3 "$ROOT/scripts/panel_store.py" restore "$ROOT" "$STORE_DIR" "$tmp/panel-data.tar.gz"; then
+            log "Restored panel accounts, saved files and nLogin accounts from the panel-data branch"
+        else
+            log "WARNING: could not restore panel data"
+        fi
+    fi
+    rm -rf "$tmp"
+}
+
+publish_panel_backup() {
+    if [ -z "${PUBLISH_TOKEN:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
+        return 0
+    fi
+    local nlogin="$ROOT/velocity/plugins/nlogin/nlogin.db"
+    local sig tmp auth
+    sig="$(cat "$STORE_DIR/revision" 2>/dev/null || echo 0)-$(stat -c '%Y-%s' "$nlogin" 2>/dev/null || echo none)"
+    if [ "$sig" = "$LAST_BACKUP_SIG" ]; then
+        return 0
+    fi
+    LAST_BACKUP_SIG="$sig"
+    tmp="$(mktemp -d)"
+    if ! python3 "$ROOT/scripts/panel_store.py" backup "$STORE_DIR" "$nlogin" "$tmp/panel-data.tar.gz"; then
+        log "WARNING: could not build panel data backup"
+        rm -rf "$tmp"
+        return 0
+    fi
+    auth="$(printf 'x-access-token:%s' "$PUBLISH_TOKEN" | base64 -w 0)"
+    if (
+        cd "$tmp" || exit 1
+        git init -q
+        git checkout -q -b panel-data
+        git add panel-data.tar.gz
+        git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Save panel data"
+        timeout 40 git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+            push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" panel-data:panel-data
+    ); then
+        log "Saved panel accounts, files and nLogin database to the 'panel-data' branch"
+    else
+        log "WARNING: could not save panel data to the 'panel-data' branch"
+    fi
+    rm -rf "$tmp"
+}
+
 run_login_test() {
     local java_addr="$1" host port
     LOGIN_TEST_RESULT=""
@@ -235,6 +301,18 @@ if [ ! -x "$CLOUDFLARED_BIN" ]; then
     fi
 fi
 
+# ------------------------------------------------------- restore panel data
+if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    restore_panel_data
+else
+    log "GITHUB_REPOSITORY is not set; skipping panel data restore"
+fi
+
+# ------------------------------------------------------- enable Paper RCON (local only)
+RCON_PASSWORD="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
+sed -i -e 's/^enable-rcon=.*/enable-rcon=true/' -e 's/^rcon.port=.*/rcon.port=25575/' \
+    -e "s/^rcon.password=.*/rcon.password=${RCON_PASSWORD}/" "$ROOT/server/server.properties"
+
 # --------------------------------------------------------------- publish start
 log "Publishing starting status (old addresses marked invalid)..."
 write_and_publish starting "" "" ""
@@ -262,11 +340,28 @@ if [ "$ready" != "1" ]; then
     tail -n 100 "$SERVER_LOG" | sed 's/^/    /'
     exit 1
 fi
-log "Paper 1.21.11 is ready. Starting public tunnels..."
 
+log "Starting control panel on http://127.0.0.1:8080 ..."
+PANEL_PORT=8080 PANEL_ROOT="$ROOT" PANEL_STORE_DIR="$STORE_DIR" \
+    PANEL_ADDRESS_FILE="$WORK/address.json" PANEL_SERVER_LOG="$SERVER_LOG" \
+    PANEL_RCON_HOST=127.0.0.1 PANEL_RCON_PORT=25575 PANEL_RCON_PASSWORD="$RCON_PASSWORD" \
+    PANEL_ADMIN_PASSWORD="$PANEL_ADMIN_PASSWORD_VALUE" \
+    python3 "$ROOT/scripts/panel.py" > "$WORK/panel.log" 2>&1 &
+PANEL_PID=$!
+sleep 1
+if kill -0 "$PANEL_PID" 2>/dev/null; then
+    log "Control panel is running (pid $PANEL_PID)"
+else
+    log "WARNING: control panel did not start. Last output:"
+    tail -n 20 "$WORK/panel.log" | sed 's/^/    /'
+fi
+
+log "Paper 1.21.11 is ready. Starting public tunnels..."
 pinggy_loop &
 TUNNEL_PIDS+=($!)
-cloudflared_loop &
+cloudflared_loop web 25567 "$ADDR/web" "$CF_LOG" "$ADDR/cf.pid" &
+TUNNEL_PIDS+=($!)
+cloudflared_loop panel 8080 "$ADDR/panel" "$WORK/cloudflared-panel.log" "$ADDR/cf-panel.pid" &
 TUNNEL_PIDS+=($!)
 
 # ------------------------------------------------------- monitor and publish
@@ -277,9 +372,13 @@ while true; do
         exit 1
     fi
 
+    publish_panel_backup
+
     java_addr="$(cat "$ADDR/java" 2>/dev/null || true)"
     web_url="$(cat "$ADDR/web" 2>/dev/null || true)"
-    key="$java_addr|$web_url"
+    panel_url="$(cat "$ADDR/panel" 2>/dev/null || true)"
+    PANEL_URL_RESULT="$panel_url"
+    key="$java_addr|$web_url|$panel_url"
     now="$(date +%s)"
 
     if [ -n "$java_addr" ] && { [ "$key" != "$LAST_KEY" ] || [ $((now - LAST_PUBLISH)) -ge 60 ]; }; then
@@ -301,10 +400,11 @@ while true; do
 
         if [ "$key" != "$LAST_SUMMARY_KEY" ]; then
             ONLINE_PUBLISHED=1
-            update_summary "$java_addr" "$web_url"
+            update_summary "$java_addr" "$web_url" "$panel_url"
             LAST_SUMMARY_KEY="$key"
             log "PUBLIC JAVA + EAGLER: $java_addr"
             log "PUBLIC BROWSER HTTPS: ${web_url:- (cloudflared not ready)}"
+            log "PUBLIC CONTROL PANEL: ${panel_url:- (cloudflared panel tunnel not ready)}"
             log "Public Java ping: $JAVA_PING_RESULT"
             log "Raw HTTP check: ${WEB_HTTP_RESULT:-n/a}; HTTPS HTTP check: ${WEB_HTTPS_HTTP_RESULT:-n/a}"
         fi

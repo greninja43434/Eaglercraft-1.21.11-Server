@@ -38,10 +38,12 @@ def cpu_model():
 state = (os.environ.get("STATE", "online").strip() or "online").lower()
 java_addr = os.environ.get("JAVA_ADDR", "").strip()
 web_url = os.environ.get("WEB_URL", "").strip().rstrip("/")
+panel_url = os.environ.get("PANEL_URL", "").strip().rstrip("/")
 online = state == "online" and bool(java_addr)
 if not online:
     java_addr = ""
     web_url = ""
+    panel_url = ""
 
 raw_url = f"http://{java_addr}/" if java_addr else ""
 checks = None
@@ -61,6 +63,7 @@ status = {
     "updated_at": now,
     "java_address": java_addr,
     "web_url": f"{web_url}/" if web_url else "",
+    "panel_url": f"{panel_url}/" if panel_url else "",
     "raw_url": raw_url,
     "how_to_join": {
         "java": (
@@ -113,6 +116,7 @@ if online:
         f"Java Edition + raw Eaglercraft address: {java_addr}",
         f"Browser HTTPS URL: {web_url + '/' if web_url else 'not ready yet'}",
         f"Browser HTTP URL: {raw_url}",
+        f"Control panel: {panel_url + '/' if panel_url else 'not ready yet'}",
         "",
         "How to join (Java 1.7 - 1.21.11):",
         f"  1. Add server {java_addr} in Minecraft.",

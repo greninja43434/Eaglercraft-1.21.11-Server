@@ -9,6 +9,7 @@ on:
       - '.github/workflows/public-server.yml'
       - 'startup.sh'
       - 'scripts/**'
+      - 'panel/**'
       - 'server/**'
       - 'velocity/**'
       - 'limbo/**'
@@ -59,4 +60,5 @@ jobs:
         env:
           STATUS_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PANEL_ADMIN_PASSWORD: ${{ secrets.PANEL_ADMIN_PASSWORD }}
         run: bash scripts/public-server.sh

@@ -20,6 +20,14 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - First join: `/register <password> <password>`, then `/login <password>`.
 - Each run checks the public Java address with a real login bot (`scripts/login_test.js`). The result is in `address.json` under `checks.public_java_login_test`.
 
+## Control panel (SleepyPanel)
+- Open `panel_url` from `address.txt` or `address.json`. The panel runs on the same GitHub runner as the server and is published through its own Cloudflare HTTPS tunnel.
+- Login and Register pages are on the panel. The admin account is `sleepyroyt`. Its password hash is in `scripts/panel.py`; to change it, add a repository secret `PANEL_ADMIN_PASSWORD` (Settings -> Secrets and variables -> Actions). New registrations get a read-only viewer role.
+- Tabs: Overview (CPU, memory, disk, processes, specs, addresses), Console (live logs and Paper commands for admins), Files (browse, edit, upload, delete inside `server`, `velocity`, `limbo`), Plugins (upload jars to `server/plugins` or `velocity/plugins`).
+- Panel accounts, uploaded/edited files and the nLogin account database (`velocity/plugins/nlogin/nlogin.db`) are saved to the `panel-data` branch and restored on the next run.
+- A new plugin jar loads when the server next starts. Run the workflow by hand in Actions to load it early.
+- Panel files are not world backups. World saving is not added yet.
+
 ## Limits to know
 - A GitHub Actions job stops after 6 hours. The schedule starts a new run about every 5 hours.
 - World changes are not saved between runs. Each run makes a new world.
