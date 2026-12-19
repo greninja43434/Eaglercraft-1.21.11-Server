@@ -28,6 +28,13 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - A new plugin jar loads when the server next starts. Run the workflow by hand in Actions to load it early.
 - Panel files are not world backups. World saving is not added yet.
 
+## Fixed Vercel address (always the same link)
+- Open `https://eaglercraft-panel.vercel.app/` (Vercel project `eaglercraft-panel`). The link never changes.
+- The Vercel function (`vercel/api/[...path].js`) reads the current live panel link from the `status` branch and forwards requests to it. Login, console, files and plugin uploads work from the fixed link while the server is online.
+- The top status bar (`vercel/status-bar.js`) shows the current Java IP, browser link and live panel link every 8 seconds, and marks a new panel link with `NEW`.
+- When the server is starting or offline, the Vercel link shows the current state and addresses, and reloads itself when the panel is reachable again.
+- Vercel limits request bodies to 4.5 MB. Upload plugin jars larger than that through the direct live panel link.
+
 ## Limits to know
 - A GitHub Actions job stops after 6 hours. The schedule starts a new run about every 5 hours.
 - World changes are not saved between runs. Each run makes a new world.
