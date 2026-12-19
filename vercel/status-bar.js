@@ -36,18 +36,19 @@
   function render(d) {
     var st = String((d && d.state) || 'unknown').toLowerCase();
     var cls = st === 'online' ? 'vs-ok' : (st === 'starting' ? 'vs-warn' : 'vs-bad');
+    var live = !!(d && d.online);
     var items = ['<span class="vs-pill ' + cls + '">' + esc(st.toUpperCase()) + '</span>'];
-    if (d && d.java_address) {
+    if (live && d.java_address) {
       items.push('<span class="vs-item"><span class="vs-label">Java IP:</span><code>' + esc(d.java_address) + '</code><button type="button" data-vs-copy="' + esc(d.java_address) + '">Copy</button></span>');
     } else {
-      items.push('<span class="vs-item"><span class="vs-label">Java IP:</span><span class="vs-label">not ready yet</span></span>');
+      items.push('<span class="vs-item"><span class="vs-label">Java IP:</span><span class="vs-label">' + (st === 'starting' ? 'starting...' : 'not online now') + '</span></span>');
     }
-    if (d && d.web_url) {
+    if (live && d.web_url) {
       items.push('<span class="vs-item"><span class="vs-label">Browser:</span><a href="' + esc(d.web_url) + '" target="_blank" rel="noopener">' + esc(d.web_url) + '</a></span>');
     }
     if (d && d.panel_url) {
       var isNew = lastPanel && lastPanel !== d.panel_url && (Date.now() - changedAt) < 30000;
-      items.push('<span class="vs-item"><span class="vs-label">Live panel link:</span><a href="' + esc(d.panel_url) + '" target="_blank" rel="noopener">' + esc(d.panel_url) + '</a>' + (isNew ? '<span class="vs-new">NEW</span>' : '') + '</span>');
+      items.push('<span class="vs-item"><span class="vs-label">' + (live ? 'Live panel link:' : 'Last live panel link:') + '</span><a href="' + esc(d.panel_url) + '" target="_blank" rel="noopener">' + esc(d.panel_url) + '</a>' + (isNew ? '<span class="vs-new">NEW</span>' : '') + '</span>');
     }
     if (d && d.updated_at) {
       items.push('<span class="vs-item vs-label">Status updated ' + esc(new Date(d.updated_at).toLocaleTimeString()) + '</span>');

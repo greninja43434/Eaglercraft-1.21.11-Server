@@ -1,0 +1,32 @@
+name: Server watchdog
+
+# Keeps the Minecraft server running. Every 5 minutes it checks the server
+# workflow. If no server run is active and the published status is offline or
+# stale, it starts a new server run.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: server-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watchdog:
+    name: Restart server when it is down
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout watchdog script
+        uses: actions/checkout@v7
+
+      - name: Check server and restart if needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: python3 scripts/watchdog.py

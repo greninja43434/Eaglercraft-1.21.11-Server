@@ -4,7 +4,20 @@
 // to it, so https://<project>.vercel.app always reaches the current live panel.
 const REPO = 'greninja43434/Eaglercraft-1.21.11-Server';
 const STATUS_TTL_MS = 8000;
+// The server publishes its status every 60 s. If the status is older than this,
+// the GitHub job has stopped (cancelled, crashed or hit the 6-hour limit).
+const STALE_MS = 240000;
 let statusCache = { data: null, at: 0 };
+
+function effectiveState(d) {
+  if (!d) return 'unknown';
+  const state = String(d.state || 'unknown').toLowerCase();
+  if (state === 'online' || state === 'starting') {
+    const t = Date.parse(d.updated_at || '');
+    if (!Number.isNaN(t) && Date.now() - t > STALE_MS) return 'stopped';
+  }
+  return state;
+}
 
 async function fetchStatus() {
   const now = Date.now();
@@ -32,9 +45,11 @@ async function fetchStatus() {
 }
 
 function statusPayload(d) {
+  const state = effectiveState(d);
   return {
-    state: d.state || 'unknown',
-    online: !!d.online,
+    state,
+    online: state === 'online' && !!d.online,
+    stale: state === 'stopped',
     updated_at: d.updated_at || null,
     fetched_at: new Date().toISOString(),
     java_address: d.java_address || '',
@@ -54,12 +69,16 @@ function escapeHtml(v) {
 }
 
 function offlinePage(status, reason) {
-  const state = (status && status.state) || 'unknown';
-  const title = state === 'starting' ? 'The server is starting' : 'The live panel is offline right now';
+  const state = effectiveState(status) || 'unknown';
+  const title = state === 'starting' ? 'The server is starting'
+    : state === 'stopped' ? 'The server job stopped'
+    : 'The live panel is offline right now';
   const hint = state === 'starting'
     ? 'GitHub is booting the server. This page reloads by itself in a few seconds.'
-    : 'This page reloads by itself every 8 seconds. When the server comes back, the panel opens here.';
-  const panel = status && status.panel_url ? `<p>Last known live panel link: <a href="${escapeHtml(status.panel_url)}">${escapeHtml(status.panel_url)}</a></p>` : '';
+    : state === 'stopped'
+      ? 'The GitHub job that runs the server has stopped. A new job starts within a few minutes. This page reloads by itself every 8 seconds.'
+      : 'This page reloads by itself every 8 seconds. When the server comes back, the panel opens here.';
+  const panel = status && status.panel_url ? `<p>Last live panel link: <a href="${escapeHtml(status.panel_url)}">${escapeHtml(status.panel_url)}</a></p>` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SleepyPanel - Eaglercraft 1.21.11</title>
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0d1117;color:#e6edf7;font-family:"Segoe UI",system-ui,sans-serif;text-align:center;padding:24px}
@@ -135,7 +154,8 @@ module.exports = async function handler(req, res) {
 
   // ---------------- proxy to the live panel
   const raw = await fetchStatus();
-  const panel = raw && raw.state === 'online' && raw.panel_url ? String(raw.panel_url).replace(/\/+$/, '') : '';
+  const rawState = effectiveState(raw);
+  const panel = raw && rawState === 'online' && raw.panel_url ? String(raw.panel_url).replace(/\/+$/, '') : '';
   const wantsHtml = sub === '' || sub === 'root' || sub === 'index';
   if (!panel) {
     if (wantsHtml && (req.method === 'GET' || isHead)) {
@@ -174,7 +194,7 @@ module.exports = async function handler(req, res) {
     upstream = await fetch(target, { method: req.method, headers, body, redirect: 'manual', signal: AbortSignal.timeout(9000) });
   } catch (err) {
     if (wantsHtml && (req.method === 'GET' || isHead)) {
-      const fallback = offlinePage({ state: 'online', panel_url: raw.panel_url }, 'The tunnel to the live panel is reconnecting. This page reloads by itself every 8 seconds.');
+      const fallback = offlinePage(Object.assign({}, raw, { state: 'online' }), 'The server status says online, but the live panel link does not answer. The link may be changing, or the job just stopped. This page reloads by itself every 8 seconds.');
       const js = await readText('https://raw.githubusercontent.com/' + REPO + '/main/vercel/status-bar.js');
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');

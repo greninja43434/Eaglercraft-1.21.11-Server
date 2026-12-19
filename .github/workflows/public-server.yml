@@ -14,12 +14,10 @@ on:
       - 'velocity/**'
       - 'limbo/**'
   workflow_dispatch:
-  schedule:
-    # Restart about every 5 hours. A job can run for 6 hours at most.
-    - cron: '23 */5 * * *'
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: public-server

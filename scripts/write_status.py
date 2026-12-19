@@ -139,7 +139,7 @@ else:
     else:
         lines += [
             "The server is OFFLINE right now. Old addresses do not work.",
-            "A new GitHub Actions run starts about every 5 hours. Reload this file later.",
+            "A watchdog starts a new GitHub Actions run within a few minutes. Reload this file later.",
         ]
 
 lines += [

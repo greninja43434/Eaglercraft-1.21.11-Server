@@ -28,6 +28,10 @@ LAST_PUBLISH=0
 LAST_SUMMARY_KEY=""
 LAST_BACKUP_SIG=""
 PANEL_URL_RESULT=""
+START_TS="$(date +%s)"
+# Stop cleanly before GitHub's 6-hour job limit (21600 s) and start a new run.
+MAX_RUNTIME="${MAX_RUNTIME:-20400}"
+RESTART_AFTER_STOP=0
 
 # Keep the GitHub token in a private, non-exported variable so the Java server,
 # ssh, cloudflared and panel child processes never inherit it.
@@ -126,6 +130,16 @@ cleanup() {
         PANEL_URL_RESULT=""
         log "Server stopping; publishing offline status"
         write_and_publish offline "" "" ""
+    fi
+    if [ "$RESTART_AFTER_STOP" = "1" ] && [ $(( $(date +%s) - START_TS )) -ge 180 ] \
+        && [ -n "${PUBLISH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+        log "Asking GitHub to start the next server run now"
+        curl -sS -m 15 -o /dev/null -X POST \
+            -H "Authorization: Bearer $PUBLISH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/public-server.yml/dispatches" \
+            -d '{"ref":"main"}' || true
     fi
 }
 trap cleanup EXIT
@@ -370,7 +384,14 @@ while true; do
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
         log "ERROR: server process exited. Last log lines:"
         tail -n 100 "$SERVER_LOG" | sed 's/^/    /'
+        RESTART_AFTER_STOP=1
         exit 1
+    fi
+
+    if [ $(( $(date +%s) - START_TS )) -ge "$MAX_RUNTIME" ]; then
+        log "Clean restart: stopping before the GitHub 6-hour job limit"
+        RESTART_AFTER_STOP=1
+        exit 0
     fi
 
     publish_panel_backup

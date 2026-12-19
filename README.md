@@ -5,7 +5,8 @@ Eaglercraft 1.21.11 Server with TuffXPlus and all of the Via* plugins. Supports 
 The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velocity, NanoLimbo and Paper on a GitHub-hosted runner.
 
 - Start it by hand: Actions -> **Public Server** -> **Run workflow**.
-- It also starts on a push to `main` and restarts on a schedule about every 5 hours.
+- It also starts on a push to `main`. Each run stops cleanly after 5 hours 40 minutes (before the GitHub 6-hour job limit) and starts the next run at once.
+- A watchdog workflow (`.github/workflows/watchdog.yml`) checks every 5 minutes. If no run is active and the status is offline or older than 5 minutes, it starts a new run.
 - The runner is a GitHub-hosted `ubuntu-latest` machine for public repositories: 4 vCPU, 16 GB RAM, 14 GB SSD.
 
 ## Get the public address
@@ -32,11 +33,11 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - Open `https://eaglercraft-panel.vercel.app/` (Vercel project `eaglercraft-panel`). The link never changes.
 - The Vercel function (`vercel/api/[...path].js`) reads the current live panel link from the `status` branch and forwards requests to it. Login, console, files and plugin uploads work from the fixed link while the server is online.
 - The top status bar (`vercel/status-bar.js`) shows the current Java IP, browser link and live panel link every 8 seconds, and marks a new panel link with `NEW`.
-- When the server is starting or offline, the Vercel link shows the current state and addresses, and reloads itself when the panel is reachable again.
+- When the server is starting, offline or stopped, the Vercel link shows the true state and reloads itself when the panel is reachable again. If the status is not updated for 4 minutes, the Vercel link shows STOPPED instead of an old ONLINE status.
 - Vercel limits request bodies to 4.5 MB. Upload plugin jars larger than that through the direct live panel link.
 
 ## Limits to know
-- A GitHub Actions job stops after 6 hours. The schedule starts a new run about every 5 hours.
+- A GitHub Actions job stops after 6 hours at most. Each run stops itself cleanly at 5 hours 40 minutes and asks GitHub to start the next run, so the server is down only while the new job boots (about 1 to 2 minutes). The watchdog closes longer gaps within 5 minutes.
 - World changes are not saved between runs. Each run makes a new world.
 - Pinggy free tunnels last 60 minutes and then get a new address. `address.txt` updates automatically.
 - GitHub Actions and free tunnel services are not meant for permanent public game hosting. GitHub may limit or disable the workflow, and free relays can be slow or drop connections.
