@@ -83,7 +83,7 @@ status = {
         "backend": "Paper 1.21.11 with TuffX, TuffXPlus, TAB, ProtocolLib",
         "auth_limbo": "NanoLimbo 1.12.0",
         "max_players": 500,
-        "world": "New world each run. World data is not saved between restarts.",
+        "world": "Saved automatically every 5 minutes and on clean stop to the 'world-data' branch, and restored on the next run.",
     },
     "runner": {
         "host": os.environ.get("RUNNER_NAME", platform.node()),
@@ -145,7 +145,7 @@ else:
 lines += [
     "",
     "Specs: GitHub-hosted ubuntu-latest runner (public repo): 4 vCPU, 16 GB RAM, 14 GB SSD.",
-    "Server max players: 500. World resets on each restart.",
+    "Server max players: 500. World is saved to the 'world-data' branch every 5 minutes and on clean stop, and restored on the next run.",
     f"Server log and manual restart: {os.environ.get('RUN_URL', '')}",
     f"Latest address: {repo_url}/blob/status/address.txt",
 ]

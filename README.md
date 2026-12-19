@@ -27,7 +27,14 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - Tabs: Overview (CPU, memory, disk, processes, specs, addresses), Console (live logs and Paper commands for admins), Files (browse, edit, upload, delete inside `server`, `velocity`, `limbo`), Plugins (upload jars to `server/plugins` or `velocity/plugins`).
 - Panel accounts, uploaded/edited files and the nLogin account database (`velocity/plugins/nlogin/nlogin.db`) are saved to the `panel-data` branch and restored on the next run.
 - A new plugin jar loads when the server next starts. Run the workflow by hand in Actions to load it early.
-- Panel files are not world backups. World saving is not added yet.
+- Panel files are not world backups. See the **World saving** section.
+
+## World saving
+- The Paper world (`world`, `world_nether`, `world_the_end`) is saved to the `world-data` branch as `world-data.tar.gz` (one snapshot, replaced on each save).
+- It is saved every 5 minutes while the server runs (Paper runs `save-off`, `save-all flush`, then `save-on` around the copy), and on clean stop (runtime limit, cancel or stop signal).
+- On the next run it is restored before Paper starts, so builds survive restarts.
+- If the job crashes, the last 5-minute save is restored. Up to 5 minutes of building can be lost after a crash.
+- Large worlds take longer to save and may hit the 120 second push timeout; check the job log for `Saved the world to the 'world-data' branch`.
 
 ## Fixed Vercel address (always the same link)
 - Open `https://eaglercraft-panel.vercel.app/` (Vercel project `eaglercraft-panel`). The link never changes.
@@ -38,7 +45,7 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 
 ## Limits to know
 - A GitHub Actions job stops after 6 hours at most. Each run stops itself cleanly at 5 hours 40 minutes and asks GitHub to start the next run, so the server is down only while the new job boots (about 1 to 2 minutes). The watchdog closes longer gaps within 5 minutes.
-- World changes are not saved between runs. Each run makes a new world.
+- World changes are saved every 5 minutes and on clean stop to the `world-data` branch, and restored on the next run. A crash can lose up to 5 minutes.
 - Pinggy free tunnels last 60 minutes and then get a new address. `address.txt` updates automatically.
 - GitHub Actions and free tunnel services are not meant for permanent public game hosting. GitHub may limit or disable the workflow, and free relays can be slow or drop connections.
 

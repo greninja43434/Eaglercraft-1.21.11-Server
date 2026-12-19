@@ -32,6 +32,10 @@ START_TS="$(date +%s)"
 # Stop cleanly before GitHub's 6-hour job limit (21600 s) and start a new run.
 MAX_RUNTIME="${MAX_RUNTIME:-20400}"
 RESTART_AFTER_STOP=0
+CLEAN_STOP=0
+WORLD_BACKUP_INTERVAL="${WORLD_BACKUP_INTERVAL:-300}"
+LAST_WORLD_BACKUP="$START_TS"
+LAST_WORLD_HASH=""
 
 # Keep the GitHub token in a private, non-exported variable so the Java server,
 # ssh, cloudflared and panel child processes never inherit it.
@@ -125,6 +129,15 @@ cleanup() {
     fi
     if [ -n "$SERVER_PID" ]; then
         kill -TERM -- "-$SERVER_PID" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null || true
+        if [ "$CLEAN_STOP" = "1" ]; then
+            # Wait for Paper to stop and flush the world, then save it.
+            for _ in $(seq 1 40); do
+                kill -0 -- "-$SERVER_PID" 2>/dev/null || break
+                sleep 1
+            done
+            log "Saving the world after clean stop"
+            save_world 0
+        fi
     fi
     if [ "$STATUS_WRITTEN" = "1" ]; then
         PANEL_URL_RESULT=""
@@ -143,8 +156,8 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
+trap 'CLEAN_STOP=1; exit 143' TERM
+trap 'CLEAN_STOP=1; exit 130' INT
 
 pinggy_loop() {
     while true; do
@@ -214,6 +227,82 @@ cloudflared_loop() {
         log "Cloudflare $name tunnel closed; reconnecting (new address)..."
         sleep 3
     done
+}
+
+restore_world() {
+    local tmp="$WORK/world-restore"
+    rm -rf "$tmp"
+    if ! timeout 90 git clone -q --depth 1 --branch world-data "https://github.com/${GITHUB_REPOSITORY}.git" "$tmp" 2>/dev/null; then
+        log "No saved world yet; starting with a new world"
+        return 0
+    fi
+    if [ -f "$tmp/world-data.tar.gz" ]; then
+        if python3 "$ROOT/scripts/world_store.py" restore "$ROOT/server" "$tmp/world-data.tar.gz"; then
+            log "Restored the saved world from the 'world-data' branch"
+        else
+            log "WARNING: could not restore the saved world"
+        fi
+    fi
+    rm -rf "$tmp"
+}
+
+rcon_cmd() {
+    python3 "$ROOT/scripts/rcon_cmd.py" 127.0.0.1 25575 "$RCON_PASSWORD" "$1" 2>/dev/null
+}
+
+publish_world() {
+    local tar="$1"
+    if [ -z "${PUBLISH_TOKEN:-}" ] || [ -z "${GITHUB_REPOSITORY:-}" ]; then
+        return 1
+    fi
+    local tmp auth
+    tmp="$(mktemp -d)"
+    cp "$tar" "$tmp/world-data.tar.gz"
+    auth="$(printf 'x-access-token:%s' "$PUBLISH_TOKEN" | base64 -w 0)"
+    if (
+        cd "$tmp" || exit 1
+        git init -q
+        git checkout -q -b world-data
+        git add world-data.tar.gz
+        git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Save world $(date -u +%FT%TZ)"
+        timeout 120 git -c "http.extraheader=AUTHORIZATION: basic $auth" \
+            push -q --force "https://github.com/${GITHUB_REPOSITORY}.git" world-data:world-data
+    ); then
+        log "Saved the world to the 'world-data' branch"
+        rm -rf "$tmp"
+        return 0
+    fi
+    log "WARNING: could not save the world to the 'world-data' branch"
+    rm -rf "$tmp"
+    return 1
+}
+
+# save_world <flush:1|0>  (flush=1 asks Paper to write all chunks first)
+save_world() {
+    local flush="${1:-0}" tmp tar hash
+    if [ "$flush" = "1" ]; then
+        rcon_cmd "save-off" >/dev/null || true
+        rcon_cmd "save-all flush" >/dev/null || true
+        sleep 1
+    fi
+    tmp="$(mktemp -d)"
+    tar="$tmp/world-data.tar.gz"
+    if python3 "$ROOT/scripts/world_store.py" backup "$ROOT/server" "$tar"; then
+        hash="$(sha256sum "$tar" | awk '{print $1}')"
+        if [ "$hash" != "$LAST_WORLD_HASH" ]; then
+            if publish_world "$tar"; then
+                LAST_WORLD_HASH="$hash"
+            fi
+        fi
+    else
+        log "WARNING: could not make a world backup"
+    fi
+    rm -rf "$tmp"
+    if [ "$flush" = "1" ]; then
+        rcon_cmd "save-on" >/dev/null || true
+    fi
 }
 
 restore_panel_data() {
@@ -319,8 +408,9 @@ fi
 # ------------------------------------------------------- restore panel data
 if [ -n "${GITHUB_REPOSITORY:-}" ]; then
     restore_panel_data
+    restore_world
 else
-    log "GITHUB_REPOSITORY is not set; skipping panel data restore"
+    log "GITHUB_REPOSITORY is not set; skipping panel data and world restore"
 fi
 
 # ------------------------------------------------------- enable Paper RCON (local only)
@@ -390,6 +480,7 @@ while true; do
 
     if [ $(( $(date +%s) - START_TS )) -ge "$MAX_RUNTIME" ]; then
         log "Clean restart: stopping before the GitHub 6-hour job limit"
+        CLEAN_STOP=1
         RESTART_AFTER_STOP=1
         exit 0
     fi
@@ -402,6 +493,11 @@ while true; do
     PANEL_URL_RESULT="$panel_url"
     key="$java_addr|$web_url|$panel_url"
     now="$(date +%s)"
+
+    if [ $((now - LAST_WORLD_BACKUP)) -ge "$WORLD_BACKUP_INTERVAL" ]; then
+        save_world 1
+        LAST_WORLD_BACKUP="$(date +%s)"
+    fi
 
     if [ -n "$java_addr" ] && { [ "$key" != "$LAST_KEY" ] || [ $((now - LAST_PUBLISH)) -ge 60 ]; }; then
         java_host="${java_addr%%:*}"
