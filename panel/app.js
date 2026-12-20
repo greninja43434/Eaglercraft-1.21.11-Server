@@ -333,7 +333,8 @@ function renderAddresses(d) {
     rows.push(`<div class="addr-row"><div><div class="addr-label">Java Edition (1.7 - 1.21.11)</div><div class="mono addr-val">${esc(a.java_address)}</div></div><button class="btn small" type="button" data-copy="${esc(a.java_address)}">Copy</button></div>`);
   }
   if (a.web_url) {
-    rows.push(`<div class="addr-row"><div><div class="addr-label">Browser Eaglercraft (HTTPS)</div><div class="mono addr-val"><a href="${esc(a.web_url)}" target="_blank" rel="noopener">${esc(a.web_url)}</a></div></div><a class="btn small" href="${esc(a.web_url)}" target="_blank" rel="noopener">Open</a></div>`);
+    const webLabel = /^https:/i.test(a.web_url) ? 'Browser Eaglercraft (HTTPS)' : 'Browser Eaglercraft (same address as Java)'; 
+    rows.push(`<div class="addr-row"><div><div class="addr-label">${webLabel}</div><div class="mono addr-val"><a href="${esc(a.web_url)}" target="_blank" rel="noopener">${esc(a.web_url)}</a></div></div><a class="btn small" href="${esc(a.web_url)}" target="_blank" rel="noopener">Open</a></div>`);
   }
   if (a.panel_url) {
     rows.push(`<div class="addr-row"><div><div class="addr-label">Live panel link</div><div class="mono addr-val"><a href="${esc(a.panel_url)}" target="_blank" rel="noopener">${esc(a.panel_url)}</a></div></div><button class="btn small" type="button" data-copy="${esc(a.panel_url)}">Copy</button></div>`);

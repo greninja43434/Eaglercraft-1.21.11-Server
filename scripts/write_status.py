@@ -72,7 +72,7 @@ status = {
             if java_addr
             else ""
         ),
-        "browser_https": f"{web_url}/ (click WASM or JS)" if web_url else "",
+        "browser_https": f"{web_url}/ (click JS or WASM)" if web_url else "",
         "browser_http": raw_url,
     },
     "checks": checks,
@@ -117,7 +117,7 @@ lines = ["Eaglercraft 1.21.11 Server - status", f"Updated (UTC): {now}", f"State
 if online:
     lines += [
         f"Java Edition + raw Eaglercraft address: {java_addr}",
-        f"Browser HTTPS URL: {web_url + '/' if web_url else 'not ready yet'}",
+        f"Browser URL: {web_url + '/' if web_url else 'not ready yet'}",
         f"Browser HTTP URL: {raw_url}",
         f"Control panel: {panel_url + '/' if panel_url else 'not ready yet'}",
         "",

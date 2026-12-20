@@ -32,6 +32,13 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - A new plugin jar loads when the server next starts. Run the workflow by hand in Actions to load it early.
 - Panel files are not world backups. See the **World saving** section.
 
+## Fixed playit.gg address (optional, free plan)
+- Add a repository secret `PLAYIT_SECRET_KEY` (GitHub: Settings -> Secrets and variables -> Actions -> New repository secret) to turn this on. Without the secret nothing changes: Pinggy and Cloudflare still run as before.
+- Get the key from a free playit.gg account (playit.gg -> download the agent -> run it once -> open the claim link while logged in -> approve it). The agent's `playit.toml` contains the 64-character secret key.
+- When the secret is present, `scripts/public-server.sh` runs the playit.gg agent and `scripts/playit.py` finds or creates one raw TCP tunnel from the playit.gg account to `127.0.0.1:25567`. The address looks like `name.gl.at.ply.gg:12345`. It stays the same across runs because it belongs to the playit.gg account, not the runner.
+- That one address and port carry both: Minecraft Java (raw TCP) and the browser Eaglercraft client (`http://name.gl.at.ply.gg:12345/`, click JS or WASM; WebSocket uses `ws://` on the same address).
+- The free playit.gg tunnel is plain HTTP, not HTTPS. The browser link is therefore `http://...`, not `https://...`. If playit.gg setup fails or the secret is wrong, the server falls back to Pinggy and Cloudflare automatically.
+
 ## World saving
 - The Paper world (`world`, `world_nether`, `world_the_end`) and the server access files (`ops.json`, `whitelist.json`, `banned-players.json`, `banned-ips.json`, `usercache.json`) are saved to the `world-data` branch as `world-data.tar.gz` (one snapshot, replaced on each save). This keeps operators (OP) and bans after a restart or IP change.
 - It is saved every 5 minutes while the server runs (Paper runs `save-off`, `save-all flush`, then `save-on` around the copy), and on clean stop (runtime limit, cancel or stop signal).

@@ -9,6 +9,8 @@ CLOUDFLARED_BIN="${CLOUDFLARED_BIN:-/tmp/cloudflared}"
 BOT_DIR="${BOT_DIR:-/tmp/mc-bot}"
 WORK="/tmp/mc-public"
 ADDR="$WORK/addrs"
+PLAYIT_BIN="/tmp/playit-agent"
+PLAYIT_SECRET_FILE="$WORK/playit.secret"
 STORE_DIR="$WORK/panel-store"
 mkdir -p "$ADDR" "$STORE_DIR/files"
 
@@ -43,6 +45,8 @@ PUBLISH_TOKEN="${STATUS_TOKEN:-${GH_TOKEN:-${GITHUB_TOKEN:-}}}"
 unset STATUS_TOKEN GH_TOKEN GITHUB_TOKEN
 PANEL_ADMIN_PASSWORD_VALUE="${PANEL_ADMIN_PASSWORD:-}"
 unset PANEL_ADMIN_PASSWORD
+PLAYIT_KEY_VALUE="${PLAYIT_SECRET_KEY:-}"
+unset PLAYIT_SECRET_KEY
 
 log() { echo "[public-server $(date -u +%H:%M:%S)] $*"; }
 
@@ -97,7 +101,7 @@ update_summary() {
         echo "| --- | --- |"
         echo "| Minecraft Java 1.7 - 1.21.11 | \`${1}\` |"
         if [ -n "${2:-}" ]; then
-            echo "| Browser HTTPS link | ${2}/ |"
+            echo "| Browser link | ${2}/ |"
         fi
         if [ -n "${3:-}" ]; then
             echo "| Control panel | ${3}/ |"
@@ -127,6 +131,7 @@ cleanup() {
     if [ -n "$PANEL_PID" ]; then
         kill "$PANEL_PID" 2>/dev/null || true
     fi
+    rm -f "$PLAYIT_SECRET_FILE" 2>/dev/null || true
     if [ -n "$SERVER_PID" ]; then
         kill -TERM -- "-$SERVER_PID" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null || true
         if [ "$CLEAN_STOP" = "1" ]; then
@@ -225,6 +230,44 @@ cloudflared_loop() {
         wait "$cf_pid" 2>/dev/null || true
         rm -f "$addr_file"
         log "Cloudflare $name tunnel closed; reconnecting (new address)..."
+        sleep 3
+    done
+}
+
+# Optional fixed playit.gg address (needs the PLAYIT_SECRET_KEY repository secret).
+# The free playit raw TCP tunnel to 127.0.0.1:25567 carries Minecraft Java and
+# the Eaglercraft browser page/WebSocket on one address: host:port.
+playit_loop() {
+    local key="$1"
+    [ -n "$key" ] || return 0
+    if [ ! -x "$PLAYIT_BIN" ]; then
+        log "Downloading the playit.gg agent..."
+        if ! curl -fsSL --retry 3 -o "$PLAYIT_BIN" \
+            "https://github.com/playit-cloud/playit-agent/releases/download/v2.1.1/playit-linux-amd64"; then
+            log "WARNING: playit.gg agent download failed; keeping Pinggy and Cloudflare"
+            rm -f "$PLAYIT_BIN"
+            return 0
+        fi
+        chmod +x "$PLAYIT_BIN"
+    fi
+    (umask 077; printf '%s' "$key" > "$PLAYIT_SECRET_FILE")
+    local addr=""
+    log "Setting up the playit.gg tunnel to 127.0.0.1:25567..."
+    addr="$(PLAYIT_KEY="$key" python3 "$ROOT/scripts/playit.py" 2>>"$WORK/playit.log" | tail -1)" || addr=""
+    if [ -z "$addr" ]; then
+        log "WARNING: playit.gg setup failed; keeping Pinggy and Cloudflare. Last output:"
+        tail -n 5 "$WORK/playit.log" 2>/dev/null | sed 's/^/    /'
+        rm -f "$PLAYIT_SECRET_FILE"
+        return 0
+    fi
+    log "playit.gg tunnel ready at $addr"
+    while true; do
+        printf '%s\n' "$addr" > "$ADDR/playit.tmp" && mv "$ADDR/playit.tmp" "$ADDR/playit"
+        "$PLAYIT_BIN" --secret-path "$PLAYIT_SECRET_FILE" >> "$WORK/playit.log" 2>&1 &
+        local agent_pid=$!
+        echo "$agent_pid" > "$ADDR/playit-agent.pid"
+        wait "$agent_pid" 2>/dev/null || true
+        rm -f "$ADDR/playit" "$ADDR/playit-agent.pid"
         sleep 3
     done
 }
@@ -470,6 +513,11 @@ cloudflared_loop web 25567 "$ADDR/web" "$CF_LOG" "$ADDR/cf.pid" &
 TUNNEL_PIDS+=($!)
 cloudflared_loop panel 8080 "$ADDR/panel" "$WORK/cloudflared-panel.log" "$ADDR/cf-panel.pid" &
 TUNNEL_PIDS+=($!)
+if [ -n "${PLAYIT_KEY_VALUE:-}" ]; then
+    log "playit.gg secret found; starting the playit.gg tunnel loop"
+    playit_loop "$PLAYIT_KEY_VALUE" &
+    TUNNEL_PIDS+=($!)
+fi
 
 # ------------------------------------------------------- monitor and publish
 while true; do
@@ -492,6 +540,12 @@ while true; do
     java_addr="$(cat "$ADDR/java" 2>/dev/null || true)"
     web_url="$(cat "$ADDR/web" 2>/dev/null || true)"
     panel_url="$(cat "$ADDR/panel" 2>/dev/null || true)"
+    playit_addr="$(cat "$ADDR/playit" 2>/dev/null || true)"
+    if [ -n "$playit_addr" ]; then
+        # One fixed address for Java and the browser (plain HTTP page + ws://).
+        java_addr="$playit_addr"
+        web_url="http://${playit_addr}"
+    fi
     PANEL_URL_RESULT="$panel_url"
     key="$java_addr|$web_url|$panel_url"
     now="$(date +%s)"
