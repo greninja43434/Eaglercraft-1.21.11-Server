@@ -4,6 +4,7 @@ const $$ = (s) => Array.from(document.querySelectorAll(s));
 const PERM_INFO = [
   ['console_view', 'View console'],
   ['console_command', 'Send console commands'],
+  ['server_control', 'Start, stop and restart servers'],
   ['files_view', 'View and download files'],
   ['files_edit', 'Create and edit files'],
   ['files_upload', 'Upload files'],
@@ -25,7 +26,15 @@ const state = {
   user: null, tab: 'console', consoleServer: 'paper', path: '',
   authMode: 'login', overviewTimer: null, consoleTimer: null, meTimer: null,
   editorPath: null, uploadDir: null, uploadToPlugins: false, overview: null,
-  usersData: null
+  usersData: null, powerBusy: false,
+  history: { cpu: [], mem: [], net: [] }
+};
+
+const SERVER_META = {
+  paper: { name: 'Survival', type: 'Paper 1.21.11', log: 'Paper console' },
+  velocity: { name: 'Proxy', type: 'Velocity 3.5.0 + EaglerXServer', log: 'Proxy console' },
+  limbo: { name: 'Auth', type: 'NanoLimbo 1.12.0 + nLogin', log: 'Auth console' },
+  all: { name: 'All logs', type: 'Supervisor output', log: 'All logs' }
 };
 
 function esc(v) {
@@ -144,7 +153,8 @@ function applyUserToUi() {
   const canCmd = can('console_command');
   $('#cmdInput').disabled = !canCmd;
   $('#cmdSend').disabled = !canCmd;
-  $('#cmdInput').placeholder = canCmd ? 'Type a Paper console command, for example: say hello' : 'You do not have permission to send commands';
+  $('#cmdInput').placeholder = canCmd ? 'Type a command...' : 'You do not have permission to send commands';
+  $$('#view-console [data-power]').forEach((b) => { b.classList.toggle('hidden', !can('server_control')); });
   $('#newFileBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
   $('#newDirBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
   $('#uploadBtn').classList.toggle('hidden', !can('files_upload') || !state.path);
@@ -224,30 +234,86 @@ function switchTab(tab) {
 }
 
 // ------------------------------------------------------------------ console view
-function statCard(title, icon, value, sub, percent, color) {
-  const pct = Math.max(0, Math.min(100, percent || 0));
-  const fill = (color === 'red' || pct >= 90) ? 'red' : color;
-  return `<div class="pt-card stat"><div class="stat-top"><span>${esc(title)}</span>${icon}</div>`
-    + `<div class="stat-value">${esc(value)}</div>`
-    + `<div class="bar"><div class="bar-fill ${fill}" style="width:${pct}%"></div></div>`
-    + `<div class="stat-sub">${sub}</div></div>`;
+function selectedServer(d) {
+  return ((d && d.servers) || []).find((s) => s.console === state.consoleServer) || null;
 }
-function renderStats(d) {
-  const h = d.host, m = h.memory, disk = h.disk, net = d.network || {};
-  const players = net.ok ? `${net.players_online} / ${net.players_max}` : '0 / 500';
-  const paper = (d.servers || []).find((s) => s.console === 'paper') || {};
-  const heapCap = 6 * 1024 * 1024 * 1024;
-  const heapUsed = paper.memory_bytes || 0;
-  $('#statCards').innerHTML =
-    statCard('CPU', ICON.cpu, (h.cpu_percent != null ? h.cpu_percent.toFixed(1) : '0') + '%',
-      `${h.cores} vCPU &middot; load ${h.load.map((x) => x.toFixed(2)).join(', ')}`, h.cpu_percent, 'blue') +
-    statCard('Memory (Paper)', ICON.ram, fmtBytes(heapUsed) + ' / 6 GB',
-      `${fmtBytes(Math.max(0, heapCap - heapUsed))} left of Paper limit &middot; host ${fmtBytes(m.available)} free`, 100 * Math.min(1, heapUsed / heapCap), 'green') +
-    statCard('Disk', ICON.disk, fmtBytes(disk.used) + ' / ' + fmtBytes(disk.total),
-      `${disk.percent}% used &middot; ${fmtBytes(disk.free)} free`, disk.percent, 'purple') +
-    statCard('Players online', ICON.players, players,
-      net.ok ? `MOTD: ${esc(net.motd || '')}` : 'Server ping not ready',
-      net.ok && net.players_max ? (100 * net.players_online / net.players_max) : 0, 'orange');
+function sparkline(values, color, max) {
+  if (!values.length) return '<span class="muted small">Waiting for data...</span>';
+  const w = 260, h = 70, pad = 4;
+  const top = max || Math.max(1, ...values);
+  const n = values.length;
+  const pts = values.map((v, i) => {
+    const x = pad + (n === 1 ? (w - 2 * pad) / 2 : i * (w - 2 * pad) / (n - 1));
+    const y = h - pad - Math.max(0, Math.min(1, v / top)) * (h - 2 * pad);
+    return [x, y];
+  });
+  const line = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const areaPts = `${pad},${h - pad} ${line} ${pts[n - 1][0].toFixed(1)},${h - pad}`;
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polygon points="${areaPts}" fill="${color}" opacity=".18"/><polyline points="${line}" stroke="${color}"/></svg>`;
+}
+function renderCharts(d) {
+  const sel = selectedServer(d);
+  const io = d.net_io || {};
+  const cpu = d.host.cpu_percent || 0;
+  const mem = sel ? (sel.memory_bytes || 0) : 0;
+  const net = (io.rx_bps || 0) + (io.tx_bps || 0);
+  const hst = state.history;
+  hst.cpu.push(cpu); hst.mem.push(mem); hst.net.push(net);
+  if (hst.cpu.length > 60) hst.cpu.shift();
+  if (hst.mem.length > 60) hst.mem.shift();
+  if (hst.net.length > 60) hst.net.shift();
+  $('#chartCpu').innerHTML = sparkline(hst.cpu, '#38bdf8', Math.max(100, ...hst.cpu));
+  $('#chartMem').innerHTML = sparkline(hst.mem, '#34d399', Math.max((sel && sel.memory_limit_bytes) || 1, ...hst.mem));
+  $('#chartNet').innerHTML = sparkline(hst.net, '#c084fc', Math.max(1024, ...hst.net));
+  $('#chartCpuVal').textContent = cpu.toFixed(1) + '%';
+  $('#chartMemVal').textContent = sel ? fmtBytes(mem) : '—';
+  $('#chartNetVal').textContent = io.available ? fmtBytes(net) + '/s' : '—';
+}
+function renderOverview(d) {
+  const h = d.host, disk = h.disk, io = d.net_io || {}, a = d.addresses || {};
+  const cores = h.cores || 0;
+  $$('#consoleServers [data-cserver]').forEach((btn) => {
+    const role = btn.dataset.cserver;
+    btn.classList.toggle('active', role === state.consoleServer);
+    if (role === 'all') return;
+    const srv = (d.servers || []).find((s) => s.console === role) || {};
+    const dot = btn.querySelector('[data-srv-dot]');
+    const st = btn.querySelector('[data-srv-state]');
+    const memEl = btn.querySelector('[data-use-mem]');
+    const cpuEl = btn.querySelector('[data-use-cpu]');
+    const limitLabel = srv.memory_limit_label || fmtBytes(srv.memory_limit_bytes);
+    if (dot) dot.classList.toggle('on', !!srv.running);
+    if (st) st.textContent = srv.running ? 'Online' : 'Offline';
+    if (memEl) memEl.textContent = `${srv.running ? fmtBytes(srv.memory_bytes) : '0 B'} / ${limitLabel}`;
+    if (cpuEl) cpuEl.textContent = `CPU ${(srv.running ? (srv.cpu_percent || 0) : 0).toFixed(1)}%`;
+  });
+  const meta = SERVER_META[state.consoleServer] || SERVER_META.paper;
+  const sel = selectedServer(d);
+  const allowed = can('server_control');
+  $('#selName').textContent = meta.name;
+  $('#selType').textContent = meta.type;
+  $('#selDot').classList.toggle('on', !!(sel && sel.running));
+  $$('#view-console [data-power]').forEach((btn) => {
+    const action = btn.dataset.power;
+    btn.classList.toggle('hidden', !allowed || state.consoleServer === 'all');
+    if (!sel) { btn.disabled = true; return; }
+    btn.disabled = state.powerBusy || (action === 'start' ? !!sel.running : !sel.running);
+  });
+  $('#sideAddr').textContent = a.java_address || '—';
+  $('#sideUptime').textContent = sel && sel.running ? fmtUptime(sel.uptime_seconds) : 'Offline';
+  $('#sideCpu').textContent = `${sel && sel.running ? (sel.cpu_percent || 0).toFixed(1) : '0.0'}%`;
+  $('#sideCpuSub').textContent = `${cores} vCPU - host ${(h.cpu_percent || 0).toFixed(1)}%`;
+  const limit = (sel && sel.memory_limit_bytes) || 0;
+  const used = (sel && sel.memory_bytes) || 0;
+  $('#sideMem').textContent = `${fmtBytes(used)} / ${sel ? (sel.memory_limit_label || fmtBytes(limit)) : '—'}`;
+  $('#sideMemBar').style.width = Math.max(0, Math.min(100, limit ? 100 * used / limit : 0)) + '%';
+  $('#sideDisk').textContent = `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}`;
+  $('#sideDiskSub').textContent = `${disk.percent}% used - ${fmtBytes(disk.free)} free`;
+  $('#sideNetIn').textContent = io.available ? fmtBytes(io.rx_bps) + '/s' : '—';
+  $('#sideNetOut').textContent = io.available ? fmtBytes(io.tx_bps) + '/s' : '—';
+  renderCharts(d);
+  renderAddresses(d);
+  renderWorld(d);
 }
 function renderSideState(d) {
   const a = d.addresses || {};
@@ -297,10 +363,8 @@ async function refreshOverview() {
   try {
     const d = await api('/api/overview');
     state.overview = d;
-    renderStats(d);
     renderSideState(d);
-    renderAddresses(d);
-    renderWorld(d);
+    renderOverview(d);
     $('#overviewError').classList.add('hidden');
   } catch (e) {
     const el = $('#overviewError');
@@ -311,7 +375,7 @@ async function refreshOverview() {
 
 // ------------------------------------------------------------------ console log
 function syncConsoleButtons() {
-  $$('#consoleServers .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.cserver === state.consoleServer));
+  $$('#consoleServers [data-cserver]').forEach((b) => b.classList.toggle('active', b.dataset.cserver === state.consoleServer));
 }
 function logClass(line) {
   if (/\b(ERROR|SEVERE|FATAL|Exception)\b/.test(line)) return 'l-err';
@@ -323,6 +387,9 @@ async function refreshConsole() {
   if (!can('console_view')) return;
   try {
     const d = await api('/api/console?server=' + encodeURIComponent(state.consoleServer) + '&lines=400');
+    const meta = SERVER_META[state.consoleServer] || SERVER_META.paper;
+    $('#consoleTitle').textContent = meta.log;
+    $('#consoleSource').textContent = d.source ? '(' + d.source + ')' : '';
     const pre = $('#consoleOut');
     const lines = d.lines || [];
     pre.innerHTML = lines.length
@@ -346,6 +413,25 @@ async function onCmdSubmit(ev) {
     setTimeout(refreshConsole, 300);
   } catch (e) {
     toast(e.message, true);
+  }
+}
+
+async function powerAction(action) {
+  if (state.consoleServer === 'all') { toast('Choose Survival, Proxy or Auth first.', true); return; }
+  if (!can('server_control')) { toast('You do not have permission to control servers.', true); return; }
+  const meta = SERVER_META[state.consoleServer] || { name: state.consoleServer };
+  const word = action.charAt(0).toUpperCase() + action.slice(1);
+  if (action !== 'start' && !confirm(word + ' the ' + meta.name + ' server?')) return;
+  state.powerBusy = true;
+  try {
+    await api('/api/power', { method: 'POST', body: JSON.stringify({ server: state.consoleServer, action }) });
+    toast(word + ' sent for ' + meta.name);
+    setTimeout(() => { refreshOverview(); if (state.tab === 'console') refreshConsole(); }, 1200);
+    setTimeout(() => { state.powerBusy = false; refreshOverview(); }, 6000);
+  } catch (e) {
+    state.powerBusy = false;
+    toast(e.message, true);
+    refreshOverview();
   }
 }
 
@@ -591,6 +677,11 @@ function bindApp() {
     state.consoleServer = btn.dataset.cserver;
     syncConsoleButtons();
     refreshConsole();
+    if (state.overview) renderOverview(state.overview);
+  });
+  $('#view-console').addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-power]');
+    if (btn && !btn.disabled) powerAction(btn.dataset.power);
   });
   $('#newFileBtn').addEventListener('click', async () => {
     if (!can('files_edit')) { toast('You do not have permission to create files', true); return; }

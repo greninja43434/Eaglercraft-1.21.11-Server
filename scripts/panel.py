@@ -26,6 +26,13 @@ PORT = int(os.environ.get("PANEL_PORT", "8080"))
 STORE_DIR = os.environ.get("PANEL_STORE_DIR", "/tmp/mc-public/panel-store")
 ADDRESS_FILE = os.environ.get("PANEL_ADDRESS_FILE", "/tmp/mc-public/address.json")
 SERVER_LOG = os.environ.get("PANEL_SERVER_LOG", "/tmp/mc-public/server.log")
+WORK_DIR = os.environ.get("PANEL_WORK_DIR", "/tmp/mc-public")
+CONTROL_DIR = os.path.join(WORK_DIR, "control")
+HEAP_LIMITS = {
+    "paper": os.environ.get("PANEL_PAPER_XMX", "10G"),
+    "velocity": os.environ.get("PANEL_VELOCITY_XMX", "1G"),
+    "limbo": os.environ.get("PANEL_LIMBO_XMX", "512M"),
+}
 RCON_HOST = os.environ.get("PANEL_RCON_HOST", "127.0.0.1")
 RCON_PORT = int(os.environ.get("PANEL_RCON_PORT", "25575"))
 RCON_PASSWORD = os.environ.get("PANEL_RCON_PASSWORD", "")
@@ -47,12 +54,13 @@ SESSION_TTL = 12 * 3600
 ALLOWED_ROOTS = ("server", "velocity", "limbo")
 PLUGIN_DIRS = ("server/plugins", "velocity/plugins")
 ALL_PERMS = [
-    "console_view", "console_command",
+    "console_view", "console_command", "server_control",
     "files_view", "files_edit", "files_upload", "files_delete",
     "plugins_view", "plugins_manage",
 ]
 PERM_IMPLIES = {
     "console_command": ["console_view"],
+    "server_control": ["console_view"],
     "files_edit": ["files_view"],
     "files_upload": ["files_view"],
     "files_delete": ["files_view"],
@@ -68,6 +76,23 @@ _PROC_CPU = {}
 _PING_CACHE = {"at": 0, "data": None}
 _WORLD_CACHE = {"at": 0, "data": None}
 _JAVA_VERSION = {"value": None}
+_NET_IO = {"prev": None}
+
+
+def parse_size(value, default=0):
+    """Turn a JVM size like 10G or 512M into bytes."""
+    text = str(value or "").strip().upper()
+    mult = 1
+    if text.endswith("G"):
+        mult, text = 1024 ** 3, text[:-1]
+    elif text.endswith("M"):
+        mult, text = 1024 ** 2, text[:-1]
+    elif text.endswith("K"):
+        mult, text = 1024, text[:-1]
+    try:
+        return int(float(text) * mult)
+    except ValueError:
+        return default
 
 
 def utc_now():
@@ -407,6 +432,40 @@ def memory_info():
     }
 
 
+def net_io():
+    """Read total and current network bytes per second from /proc/net/dev."""
+    rx = tx = 0
+    try:
+        with open("/proc/net/dev", encoding="utf-8") as handle:
+            for line in handle.readlines()[2:]:
+                name, _, rest = line.partition(":")
+                if name.strip() == "lo":
+                    continue
+                parts = rest.split()
+                if len(parts) >= 9:
+                    rx += int(parts[0])
+                    tx += int(parts[8])
+    except Exception:  # noqa: BLE001
+        return {"available": False}
+    now = time.time()
+    prev = _NET_IO["prev"]
+    rx_bps = tx_bps = 0.0
+    if prev and now > prev["at"]:
+        dt = now - prev["at"]
+        rx_bps = max(0.0, (rx - prev["rx"]) / dt)
+        tx_bps = max(0.0, (tx - prev["tx"]) / dt)
+    elif prev is None:
+        _NET_IO["prev"] = {"rx": rx, "tx": tx, "at": now - 1.0}
+    _NET_IO["prev"] = {"rx": rx, "tx": tx, "at": now}
+    return {
+        "available": True,
+        "rx_bps": round(rx_bps),
+        "tx_bps": round(tx_bps),
+        "rx_total": rx,
+        "tx_total": tx,
+    }
+
+
 def disk_info():
     usage = shutil.disk_usage(ROOT)
     return {
@@ -619,6 +678,8 @@ def overview():
             "console": "paper",
             "name": "Eaglercraft Survival",
             "type": "Paper 1.21.11",
+            "memory_limit_bytes": parse_size(HEAP_LIMITS["paper"]),
+            "memory_limit_label": HEAP_LIMITS["paper"],
             "running": "paper" in by_role,
             "pid": by_role.get("paper", {}).get("pid"),
             "port": 25565,
@@ -631,6 +692,8 @@ def overview():
             "console": "velocity",
             "name": "Velocity Proxy",
             "type": "Velocity 3.5.0 + EaglerXServer",
+            "memory_limit_bytes": parse_size(HEAP_LIMITS["velocity"]),
+            "memory_limit_label": HEAP_LIMITS["velocity"],
             "running": "velocity" in by_role,
             "pid": by_role.get("velocity", {}).get("pid"),
             "port": 25567,
@@ -643,6 +706,8 @@ def overview():
             "console": "limbo",
             "name": "Auth Limbo",
             "type": "NanoLimbo 1.12.0 + nLogin",
+            "memory_limit_bytes": parse_size(HEAP_LIMITS["limbo"]),
+            "memory_limit_label": HEAP_LIMITS["limbo"],
             "running": "limbo" in by_role,
             "pid": by_role.get("limbo", {}).get("pid"),
             "port": 25566,
@@ -678,6 +743,7 @@ def overview():
             "runner": f"GitHub Actions ubuntu-latest ({cores} vCPU, {round(mem.get('total', 0) / 1024 ** 3, 1)} GB RAM)",
         },
         "network": ping,
+        "net_io": net_io(),
         "processes": procs,
         "servers": servers,
         "world": {
@@ -854,6 +920,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error_json(401, "Not logged in.")
             if path == "/api/command":
                 return self.api_command(user)
+            if path == "/api/power":
+                return self.api_power(user)
             if path == "/api/file":
                 return self.api_file_save(user)
             if path == "/api/upload":
@@ -987,9 +1055,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             lines = 300
         candidates = {
-            "paper": [os.path.join(ROOT, "server", "logs", "latest.log"), SERVER_LOG],
-            "velocity": [os.path.join(ROOT, "velocity", "logs", "latest.log"), SERVER_LOG],
-            "limbo": [os.path.join(ROOT, "limbo", "logs", "latest.log"), SERVER_LOG],
+            "paper": [os.path.join(WORK_DIR, "paper.log"), os.path.join(ROOT, "server", "logs", "latest.log"), SERVER_LOG],
+            "velocity": [os.path.join(WORK_DIR, "velocity.log"), os.path.join(ROOT, "velocity", "logs", "latest.log"), SERVER_LOG],
+            "limbo": [os.path.join(WORK_DIR, "limbo.log"), os.path.join(ROOT, "limbo", "logs", "latest.log"), SERVER_LOG],
             "all": [SERVER_LOG],
         }.get(server, [SERVER_LOG])
         for path in candidates:
@@ -1014,6 +1082,40 @@ class Handler(BaseHTTPRequestHandler):
         if not ok:
             return self.send_error_json(502, output)
         return self.send_json({"ok": True, "output": output})
+
+    def api_power(self, user):
+        if not has_perm(user, "server_control"):
+            self.read_body(4096)
+            return self.send_error_json(403, "You do not have permission to start or stop servers.")
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        server = str(data.get("server", "")).strip().lower()
+        action = str(data.get("action", "")).strip().lower()
+        if server not in ("paper", "velocity", "limbo"):
+            return self.send_error_json(400, "Unknown server.")
+        if action not in ("start", "stop", "restart"):
+            return self.send_error_json(400, "Unknown action.")
+        procs = scan_processes()
+        running = any(p["role"] == server for p in procs)
+        if action == "start" and running:
+            return self.send_error_json(409, "This server is already running.")
+        if action in ("stop", "restart") and not running:
+            return self.send_error_json(409, "This server is not running.")
+        try:
+            os.makedirs(CONTROL_DIR, exist_ok=True)
+            atomic_write(os.path.join(CONTROL_DIR, server + ".cmd"), action.encode("utf-8"))
+        except OSError as exc:
+            return self.send_error_json(500, f"Could not send the command: {exc}")
+        if server == "paper" and action in ("stop", "restart"):
+            # Ask Paper to stop cleanly so it saves the world. The supervisor
+            # starts it again for a restart, or keeps it stopped for a stop.
+            try:
+                rcon_command("stop", timeout=3.0)
+            except Exception:  # noqa: BLE001
+                pass
+        return self.send_json({"ok": True, "server": server, "action": action})
 
     # ---------------- files
     def list_entries(self, rel):

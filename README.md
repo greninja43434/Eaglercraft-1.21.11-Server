@@ -8,6 +8,8 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - It also starts on a push to `main`. Each run stops cleanly after 5 hours 40 minutes (before the GitHub 6-hour job limit) and starts the next run at once.
 - A watchdog workflow (`.github/workflows/watchdog.yml`) checks every 5 minutes. If no run is active and the status is offline or older than 5 minutes, it starts a new run.
 - The runner is a GitHub-hosted `ubuntu-latest` machine for public repositories: 4 vCPU, 16 GB RAM, 14 GB SSD.
+- Java memory limits: Paper `-Xms4G -Xmx10G`, Velocity `-Xms256M -Xmx1G`, NanoLimbo `-Xms128M -Xmx512M` (max 11.5 GB of the 16 GB, the rest stays for the OS and JVM overhead).
+- The supervisor (`startup.sh`) starts each server again if it crashes, and accepts Start / Stop / Restart from the panel for one server at a time.
 
 ## Get the public address
 - Open the `status` branch: `address.txt` (also `address.json`). It updates every minute.
@@ -24,14 +26,14 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 ## Control panel (SleepyPanel)
 - Open `panel_url` from `address.txt` or `address.json`. The panel runs on the same GitHub runner as the server and is published through its own Cloudflare HTTPS tunnel.
 - Login and Register pages are on the panel. The admin account is `sleepyroyt`. Its password hash is in `scripts/panel.py`; to change it, add a repository secret `PANEL_ADMIN_PASSWORD` (Settings -> Secrets and variables -> Actions).
-- The panel uses a Pterodactyl-style layout: dark sidebar with Console, Files, Plugins and (for the admin) Users. Console shows CPU, memory, disk and player cards, live logs, and Paper commands.
-- The admin can add a user directly in **Users** (username, password, permissions) with the **Add user** form. People can also register with a username on the login page; a new account has no permissions until the admin opens **Users** and ticks its permissions: view console, send commands, view files, edit files, upload files, delete files, view plugins, upload/delete plugins. Changes apply at once, and the admin can delete accounts there.
+- The panel uses a Pterodactyl-style layout: dark sidebar with Console, Files, Plugins and (for the admin) Users. The Console tab has a card for each server (Survival / Paper, Proxy / Velocity, Auth / NanoLimbo) with its own state, CPU and memory use. Pick a server to see its log, live stats, charts and console. Start, Restart and Stop buttons sit right above the console and control only the selected server. The right side shows address, uptime, CPU, memory, disk and network use, with CPU, memory and network charts below the console.
+- The admin can add a user directly in **Users** (username, password, permissions) with the **Add user** form. People can also register with a username on the login page; a new account has no permissions until the admin opens **Users** and ticks its permissions: view console, send commands, start/stop servers, view files, edit files, upload files, delete files, view plugins, upload/delete plugins. Changes apply at once, and the admin can delete accounts there.
 - Panel accounts, uploaded/edited files and the nLogin account database (`velocity/plugins/nlogin/nlogin.db`) are saved to the `panel-data` branch and restored on the next run.
 - A new plugin jar loads when the server next starts. Run the workflow by hand in Actions to load it early.
 - Panel files are not world backups. See the **World saving** section.
 
 ## World saving
-- The Paper world (`world`, `world_nether`, `world_the_end`) is saved to the `world-data` branch as `world-data.tar.gz` (one snapshot, replaced on each save).
+- The Paper world (`world`, `world_nether`, `world_the_end`) and the server access files (`ops.json`, `whitelist.json`, `banned-players.json`, `banned-ips.json`, `usercache.json`) are saved to the `world-data` branch as `world-data.tar.gz` (one snapshot, replaced on each save). This keeps operators (OP) and bans after a restart or IP change.
 - It is saved every 5 minutes while the server runs (Paper runs `save-off`, `save-all flush`, then `save-on` around the copy), and on clean stop (runtime limit, cancel or stop signal).
 - On the next run it is restored before Paper starts, so builds survive restarts.
 - If the job crashes, the last 5-minute save is restored. Up to 5 minutes of building can be lost after a crash.

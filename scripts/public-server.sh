@@ -433,7 +433,7 @@ for _ in $(seq 1 480); do
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
         break
     fi
-    if grep -q 'For help, type "help"' "$SERVER_LOG" 2>/dev/null; then
+    if grep -q 'For help, type "help"' "$WORK/paper.log" "$SERVER_LOG" 2>/dev/null; then
         ready=1
         break
     fi
@@ -442,13 +442,15 @@ done
 
 if [ "$ready" != "1" ]; then
     log "ERROR: server did not become ready. Last log lines:"
-    tail -n 100 "$SERVER_LOG" | sed 's/^/    /'
+    tail -n 60 "$SERVER_LOG" "$WORK/paper.log" "$WORK/velocity.log" "$WORK/limbo.log" 2>/dev/null | sed 's/^/    /'
     exit 1
 fi
 
 log "Starting control panel on http://127.0.0.1:8080 ..."
 PANEL_PORT=8080 PANEL_ROOT="$ROOT" PANEL_STORE_DIR="$STORE_DIR" \
     PANEL_ADDRESS_FILE="$WORK/address.json" PANEL_SERVER_LOG="$SERVER_LOG" \
+    PANEL_WORK_DIR="$WORK" \
+    PANEL_PAPER_XMX="${PAPER_XMX:-10G}" PANEL_VELOCITY_XMX="${VELOCITY_XMX:-1G}" PANEL_LIMBO_XMX="${LIMBO_XMX:-512M}" \
     PANEL_RCON_HOST=127.0.0.1 PANEL_RCON_PORT=25575 PANEL_RCON_PASSWORD="$RCON_PASSWORD" \
     PANEL_ADMIN_PASSWORD="$PANEL_ADMIN_PASSWORD_VALUE" \
     python3 "$ROOT/scripts/panel.py" > "$WORK/panel.log" 2>&1 &
@@ -473,7 +475,7 @@ TUNNEL_PIDS+=($!)
 while true; do
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
         log "ERROR: server process exited. Last log lines:"
-        tail -n 100 "$SERVER_LOG" | sed 's/^/    /'
+        tail -n 80 "$SERVER_LOG" "$WORK/paper.log" "$WORK/velocity.log" "$WORK/limbo.log" 2>/dev/null | sed 's/^/    /'
         RESTART_AFTER_STOP=1
         exit 1
     fi

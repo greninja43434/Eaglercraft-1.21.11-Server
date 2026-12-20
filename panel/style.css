@@ -182,9 +182,71 @@ table.kv td:first-child { color: var(--muted); width: 42%; }
 .toast { position: fixed; right: 18px; bottom: 18px; max-width: 420px; background: var(--card-2); border: 1px solid var(--accent); border-radius: var(--radius); padding: 10px 14px; font-size: 13px; z-index: 100; box-shadow: 0 12px 30px rgba(0, 0, 0, .45); }
 .toast.bad { border-color: var(--red); color: #fecaca; }
 
+/* ---------- server deck & power (Pterodactyl style) ---------- */
+.srv-deck { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.srv-card { display: flex; align-items: center; gap: 11px; text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 13px; cursor: pointer; color: var(--text); transition: border-color .15s, background .15s; }
+.srv-card:hover { border-color: #4b6cb7; background: var(--card-2); }
+.srv-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; background: #1b2338; }
+.srv-icon { width: 34px; height: 34px; flex: 0 0 34px; border-radius: 8px; background: var(--card-2); display: flex; align-items: center; justify-content: center; color: #93b4ff; }
+.srv-card.active .srv-icon { background: var(--accent); color: #fff; }
+.srv-card-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.srv-card-main strong { font-size: 13.5px; }
+.srv-card-main small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.srv-card-main em { font-style: normal; font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+.srv-card-use { text-align: right; display: flex; flex-direction: column; gap: 2px; }
+.srv-card-use strong { font-size: 11.5px; color: #c7d2fe; white-space: nowrap; }
+.srv-card-use small { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.srv-card.srv-all .srv-icon { color: var(--muted); }
+.power-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding: 2px 2px 0; }
+.power-title { display: flex; align-items: center; gap: 10px; }
+.power-title h1 { margin: 0; font-size: 19px; font-weight: 700; line-height: 1.15; }
+.power-title small { display: block; font-size: 11.5px; }
+.power-title .dot { width: 10px; height: 10px; box-shadow: 0 0 10px currentColor; }
+.power-btns { display: flex; align-items: center; gap: 9px; }
+.power-btn { display: inline-flex; align-items: center; gap: 7px; border: none; border-radius: 99px; padding: 8px 15px 8px 12px; cursor: pointer; color: #fff; font-weight: 700; font-size: 12px; letter-spacing: .02em; box-shadow: 0 4px 14px rgba(0, 0, 0, .35); transition: transform .12s, filter .15s; }
+.power-btn svg { width: 14px; height: 14px; }
+.power-btn:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-1px); }
+.power-btn:active:not(:disabled) { transform: translateY(0); }
+.power-btn:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; }
+.power-btn.start { background: linear-gradient(180deg, #34d87a, #16a34a); }
+.power-btn.restart { background: linear-gradient(180deg, #fbbf24, #d97706); }
+.power-btn.stop { background: linear-gradient(180deg, #f87171, #dc2626); }
+
+/* ---------- console grid, side cards & charts ---------- */
+.console-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.console-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.console-name { display: flex; align-items: baseline; gap: 8px; }
+.console-name strong { font-size: 13px; }
+.console-side { display: flex; flex-direction: column; gap: 11px; }
+.side-card { padding: 13px 15px; display: flex; flex-direction: column; gap: 5px; background: linear-gradient(140deg, #222236 0%, #1b1b2b 70%); }
+.side-label { color: var(--muted); font-size: 11px; font-weight: 600; }
+.side-big { font-size: 17px; font-weight: 700; word-break: break-word; line-height: 1.25; }
+.side-card .bar { height: 5px; }
+.chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.chart-card { padding: 12px 13px 10px; }
+.chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 11.5px; font-weight: 700; margin-bottom: 6px; }
+.chart-head strong { color: var(--text); font-size: 12px; font-weight: 600; }
+.chart-box { height: 74px; background: rgba(11, 11, 18, .55); border-radius: 5px; padding: 2px 4px; overflow: hidden; }
+.chart-box .muted { display: flex; align-items: center; justify-content: center; height: 100%; }
+.spark { width: 100%; height: 70px; display: block; }
+.spark polygon { stroke: none; }
+.spark polyline { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; }
+
 /* ---------- responsive ---------- */
+@media (max-width: 1250px) {
+  .srv-deck { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .console-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 1100px) {
   .pt-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .srv-deck { grid-template-columns: 1fr; }
+  .console-side { grid-template-columns: 1fr; }
+  .chart-grid { grid-template-columns: 1fr; }
+  .power-btn span { display: none; }
+  .power-btn { padding: 9px; }
 }
 @media (max-width: 860px) {
   .pt { flex-direction: column; }

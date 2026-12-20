@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Backup and restore Paper world folders (world, world_nether, world_the_end)."""
+"""Backup and restore Paper world folders and server access files (ops, whitelist, bans)."""
 import os
 import shutil
 import sys
 import tarfile
 import tempfile
+
+# Small server files that must survive restarts (operators, whitelist, bans).
+EXTRA_FILES = (
+    "ops.json",
+    "whitelist.json",
+    "banned-players.json",
+    "banned-ips.json",
+    "usercache.json",
+)
 
 
 def world_dirs(server_dir):
@@ -27,11 +36,19 @@ def backup(server_dir, out_tar):
         return 1
     os.makedirs(os.path.dirname(os.path.abspath(out_tar)), exist_ok=True)
     tmp_tar = out_tar + ".part"
+    extras = []
     with tarfile.open(tmp_tar, "w:gz", compresslevel=6) as tar:
         for name in worlds:
             tar.add(os.path.join(server_dir, name), arcname=name)
+        for name in EXTRA_FILES:
+            path = os.path.join(server_dir, name)
+            if os.path.isfile(path):
+                tar.add(path, arcname=name)
+                extras.append(name)
     os.replace(tmp_tar, out_tar)
     print("world backup:", ", ".join(worlds))
+    if extras:
+        print("server files backup:", ", ".join(extras))
     return 0
 
 
@@ -58,18 +75,30 @@ def restore(server_dir, tar_path):
             except TypeError:
                 tar.extractall(tmp)
         restored = []
+        restored_files = []
         for name in sorted(os.listdir(tmp)):
             src = os.path.join(tmp, name)
-            if not os.path.isdir(src) or not os.path.isfile(os.path.join(src, "level.dat")):
-                continue
-            safe = safe_name(name)
-            if not safe:
-                continue
-            dst = os.path.join(server_dir, safe)
-            if os.path.isdir(dst):
-                shutil.rmtree(dst)
-            shutil.move(src, dst)
-            restored.append(safe)
+            if os.path.isdir(src):
+                if not os.path.isfile(os.path.join(src, "level.dat")):
+                    continue
+                safe = safe_name(name)
+                if not safe:
+                    continue
+                dst = os.path.join(server_dir, safe)
+                if os.path.isdir(dst):
+                    shutil.rmtree(dst)
+                shutil.move(src, dst)
+                restored.append(safe)
+            elif os.path.isfile(src) and name in EXTRA_FILES:
+                safe = safe_name(name)
+                if not safe:
+                    continue
+                dst = os.path.join(server_dir, safe)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+                restored_files.append(safe)
+        if restored_files:
+            print("server files restored:", ", ".join(restored_files))
         if not restored:
             print("world archive has no world folders")
             return 1
