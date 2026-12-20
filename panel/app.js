@@ -1,8 +1,31 @@
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => Array.from(document.querySelectorAll(s));
+
+const PERM_INFO = [
+  ['console_view', 'View console'],
+  ['console_command', 'Send console commands'],
+  ['files_view', 'View and download files'],
+  ['files_edit', 'Create and edit files'],
+  ['files_upload', 'Upload files'],
+  ['files_delete', 'Delete files'],
+  ['plugins_view', 'View plugins'],
+  ['plugins_manage', 'Upload and delete plugins']
+];
+
+const ICON = {
+  cpu: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>',
+  ram: '<svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="2"/><path d="M6 17v3M10 17v3M14 17v3M18 17v3M6 11h2M11 11h2M16 11h2"/></svg>',
+  disk: '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>',
+  players: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0"/><circle cx="17" cy="9" r="2.5"/><path d="M15 20a5 5 0 0 1 6-4.9"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  file: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>'
+};
+
 const state = {
-  user: null, tab: 'overview', consoleServer: 'paper', path: '', authMode: 'login',
-  overviewTimer: null, consoleTimer: null, editorPath: null, uploadDir: null, overview: null
+  user: null, tab: 'console', consoleServer: 'paper', path: '',
+  authMode: 'login', overviewTimer: null, consoleTimer: null, meTimer: null,
+  editorPath: null, uploadDir: null, uploadToPlugins: false, overview: null,
+  usersData: null
 };
 
 function esc(v) {
@@ -36,6 +59,8 @@ function toast(msg, bad) {
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.add('hidden'), 3500);
 }
+window.toast = toast;
+
 async function api(path, opts = {}) {
   const headers = { 'X-Panel-Request': '1', ...(opts.headers || {}) };
   if (typeof opts.body === 'string') headers['Content-Type'] = 'application/json';
@@ -61,37 +86,83 @@ async function copyText(text) {
   }
 }
 
+// ------------------------------------------------------------------ permissions
+function can(perm) {
+  const u = state.user;
+  if (!u) return false;
+  if (u.role === 'admin') return true;
+  return (u.perms || []).indexOf(perm) !== -1;
+}
+function allowedTabs() {
+  const tabs = [];
+  if (can('console_view')) tabs.push('console');
+  if (can('files_view')) tabs.push('files');
+  if (can('plugins_view')) tabs.push('plugins');
+  if (state.user && state.user.role === 'admin') tabs.push('users');
+  return tabs;
+}
+function isPendingUser() {
+  const u = state.user;
+  return !!u && u.role !== 'admin' && !(u.perms || []).length;
+}
+
 // ------------------------------------------------------------------ auth & shell
 function stopTimers() {
-  if (state.overviewTimer) clearInterval(state.overviewTimer);
-  if (state.consoleTimer) clearInterval(state.consoleTimer);
-  state.overviewTimer = null; state.consoleTimer = null;
+  for (const key of ['overviewTimer', 'consoleTimer', 'meTimer']) {
+    if (state[key]) clearInterval(state[key]);
+    state[key] = null;
+  }
 }
 function showAuth(mode) {
   state.authMode = mode || 'login';
   $('#app').classList.add('hidden');
+  $('#pending').classList.add('hidden');
   $('#auth').classList.remove('hidden');
   $('#tabLogin').classList.toggle('active', state.authMode === 'login');
   $('#tabRegister').classList.toggle('active', state.authMode === 'register');
-  $('#authSubmit').textContent = state.authMode === 'login' ? 'Login' : 'Create account';
+  $('#authSubmit').textContent = state.authMode === 'login' ? 'Login' : 'Register';
   $('#authNote').textContent = state.authMode === 'login'
     ? 'Login to your panel account.'
-    : 'New accounts are viewers: they can see the panel, console and files, but cannot change anything.';
+    : 'Register with a username. The admin then gives your username permissions in the Users tab.';
   $('#authError').classList.add('hidden');
   stopTimers();
 }
-function showApp() {
+function showPending() {
+  stopTimers();
   $('#auth').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  $('#pending').classList.remove('hidden');
+  $('#pendingUser').textContent = state.user ? state.user.username : '';
+  state.meTimer = setInterval(syncMe, 8000);
+}
+function applyUserToUi() {
+  const u = state.user;
+  const admin = u.role === 'admin';
+  $('#sideUser').innerHTML = `<strong>${esc(u.username)}</strong><small>${admin ? 'Administrator' : ((u.perms || []).length + ' permissions')}</small>`;
+  const tabs = allowedTabs();
+  $$('#nav .pt-nav-item').forEach((b) => b.classList.toggle('hidden', tabs.indexOf(b.dataset.tab) === -1));
+  const canCmd = can('console_command');
+  $('#cmdInput').disabled = !canCmd;
+  $('#cmdSend').disabled = !canCmd;
+  $('#cmdInput').placeholder = canCmd ? 'Type a Paper console command, for example: say hello' : 'You do not have permission to send commands';
+  $('#newFileBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
+  $('#newDirBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
+  $('#uploadBtn').classList.toggle('hidden', !can('files_upload') || !state.path);
+  $$('[data-upload-dir]').forEach((b) => b.classList.toggle('hidden', !can('plugins_manage')));
+  if (tabs.indexOf(state.tab) === -1) state.tab = tabs[0] || 'console';
+}
+function showApp() {
+  if (isPendingUser()) return showPending();
+  $('#auth').classList.add('hidden');
+  $('#pending').classList.add('hidden');
   $('#app').classList.remove('hidden');
-  const admin = state.user.role === 'admin';
-  $('#sideUser').innerHTML = `<strong>${esc(state.user.username)}</strong><small>${admin ? 'Administrator' : 'Viewer'}</small>`;
-  $('#cmdInput').disabled = !admin;
-  $('#cmdSend').disabled = !admin;
-  $('#cmdInput').placeholder = admin ? 'Type a Paper console command, for example: say hello' : 'Admin account needed to send commands';
-  switchTab(state.tab || 'overview');
+  applyUserToUi();
+  switchTab(state.tab || 'console');
   refreshOverview();
   if (state.overviewTimer) clearInterval(state.overviewTimer);
-  state.overviewTimer = setInterval(() => { if (state.tab === 'overview') refreshOverview(); }, 3000);
+  state.overviewTimer = setInterval(() => { if (!document.hidden) refreshOverview(); }, 4000);
+  if (state.meTimer) clearInterval(state.meTimer);
+  state.meTimer = setInterval(syncMe, 12000);
 }
 async function onAuthSubmit(ev) {
   ev.preventDefault();
@@ -103,7 +174,6 @@ async function onAuthSubmit(ev) {
     });
     state.user = data.user;
     $('#authPass').value = '';
-    if (state.user.role !== 'admin') state.consoleServer = 'paper';
     showApp();
   } catch (e) {
     $('#authError').textContent = e.message;
@@ -116,56 +186,82 @@ async function logout() {
   state.path = '';
   showAuth('login');
 }
+async function syncMe() {
+  try {
+    const me = await api('/api/me');
+    const before = JSON.stringify(state.user);
+    state.user = me.user;
+    if (JSON.stringify(state.user) === before) return;
+    if (isPendingUser()) return showPending();
+    if (!$('#pending').classList.contains('hidden')) return showApp();
+    applyUserToUi();
+    switchTab(state.tab);
+  } catch (e) {
+    if (e.status === 401) { state.user = null; showAuth('login'); }
+  }
+}
 
 // ------------------------------------------------------------------ tabs
 function switchTab(tab) {
+  const tabs = allowedTabs();
+  if (tabs.indexOf(tab) === -1) tab = tabs[0] || 'console';
   state.tab = tab;
-  $$('#tabs .tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('#nav .pt-nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.view').forEach((v) => v.classList.add('hidden'));
   const view = $('#view-' + tab);
   if (view) view.classList.remove('hidden');
-  const titles = {
-    overview: ['Overview', 'Server overview and live resources'],
-    console: ['Console', 'Live server log and commands'],
-    files: ['Files', 'Browse and edit server files'],
-    plugins: ['Plugins', 'Plugin jars for Paper and the proxy']
-  };
-  $('#pageTitle').textContent = titles[tab][0];
-  $('#pageSub').textContent = titles[tab][1];
+  const titles = { console: 'Console', files: 'Files', plugins: 'Plugins', users: 'Users' };
+  $('#pageTitle').textContent = titles[tab] || 'Console';
   if (state.consoleTimer) { clearInterval(state.consoleTimer); state.consoleTimer = null; }
   if (tab === 'console') {
     refreshConsole();
-    state.consoleTimer = setInterval(refreshConsole, 2500);
+    state.consoleTimer = setInterval(() => { if (!document.hidden) refreshConsole(); }, 2500);
+    refreshOverview();
   }
   if (tab === 'files') loadFiles(state.path);
   if (tab === 'plugins') loadPlugins();
+  if (tab === 'users') loadUsers();
 }
 
-// ------------------------------------------------------------------ overview
-function statCard(title, value, sub, percent, color) {
-  return `<div class="card stat"><div class="stat-title">${esc(title)}</div><div class="stat-value">${esc(value)}</div>`
-    + `<div class="bar"><div class="bar-fill ${color}" style="width:${Math.max(0, Math.min(100, percent || 0))}%"></div></div>`
+// ------------------------------------------------------------------ console view
+function statCard(title, icon, value, sub, percent, color) {
+  const pct = Math.max(0, Math.min(100, percent || 0));
+  const fill = (color === 'red' || pct >= 90) ? 'red' : color;
+  return `<div class="pt-card stat"><div class="stat-top"><span>${esc(title)}</span>${icon}</div>`
+    + `<div class="stat-value">${esc(value)}</div>`
+    + `<div class="bar"><div class="bar-fill ${fill}" style="width:${pct}%"></div></div>`
     + `<div class="stat-sub">${sub}</div></div>`;
 }
 function renderStats(d) {
   const h = d.host, m = h.memory, disk = h.disk, net = d.network || {};
   const players = net.ok ? `${net.players_online} / ${net.players_max}` : '0 / 500';
+  const paper = (d.servers || []).find((s) => s.console === 'paper') || {};
+  const heapCap = 6 * 1024 * 1024 * 1024;
+  const heapUsed = paper.memory_bytes || 0;
   $('#statCards').innerHTML =
-    statCard('CPU usage', (h.cpu_percent != null ? h.cpu_percent.toFixed(1) : '0') + '%',
+    statCard('CPU', ICON.cpu, (h.cpu_percent != null ? h.cpu_percent.toFixed(1) : '0') + '%',
       `${h.cores} vCPU &middot; load ${h.load.map((x) => x.toFixed(2)).join(', ')}`, h.cpu_percent, 'blue') +
-    statCard('Memory', `${fmtBytes(m.used)} / ${fmtBytes(m.total)}`,
-      `${m.percent}% used &middot; ${fmtBytes(m.available)} free`, m.percent, 'green') +
-    statCard('Disk', `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}`,
+    statCard('Memory (Paper)', ICON.ram, fmtBytes(heapUsed) + ' / 6 GB',
+      `${fmtBytes(Math.max(0, heapCap - heapUsed))} left of Paper limit &middot; host ${fmtBytes(m.available)} free`, 100 * Math.min(1, heapUsed / heapCap), 'green') +
+    statCard('Disk', ICON.disk, fmtBytes(disk.used) + ' / ' + fmtBytes(disk.total),
       `${disk.percent}% used &middot; ${fmtBytes(disk.free)} free`, disk.percent, 'purple') +
-    statCard('Players online', players,
+    statCard('Players online', ICON.players, players,
       net.ok ? `MOTD: ${esc(net.motd || '')}` : 'Server ping not ready',
       net.ok && net.players_max ? (100 * net.players_online / net.players_max) : 0, 'orange');
 }
-function renderSideAddresses(d) {
+function renderSideState(d) {
+  const a = d.addresses || {};
+  const paper = (d.servers || []).find((s) => s.console === 'paper') || {};
+  const live = a.state === 'online' && paper.running;
+  const st = String(a.state || (paper.running ? 'online' : 'offline')).toLowerCase();
+  $('#sideState').innerHTML = `<span class="dot ${live ? 'on' : ''}"></span> ${live ? 'Online' : (st === 'starting' ? 'Starting' : 'Offline')}`;
+  const pill = $('#topState');
+  pill.textContent = (live ? 'ONLINE' : st.toUpperCase());
+  pill.className = 'state-pill ' + (live ? 'ok' : (st === 'starting' ? 'warn' : 'bad'));
+}
+function renderAddresses(d) {
   const a = d.addresses || {};
   const stateCls = a.state === 'online' ? 'ok' : 'warn';
-  $('#sideAddresses').innerHTML = `<span class="pill ${stateCls}">${esc((a.state || 'unknown').toUpperCase())}</span>`
-    + (a.java_address ? `<div class="mono small">${esc(a.java_address)}</div>` : '<div class="muted small">Address not ready</div>');
   const rows = [];
   if (a.java_address) {
     rows.push(`<div class="addr-row"><div><div class="addr-label">Java Edition (1.7 - 1.21.11)</div><div class="mono addr-val">${esc(a.java_address)}</div></div><button class="btn small" type="button" data-copy="${esc(a.java_address)}">Copy</button></div>`);
@@ -174,78 +270,64 @@ function renderSideAddresses(d) {
     rows.push(`<div class="addr-row"><div><div class="addr-label">Browser Eaglercraft (HTTPS)</div><div class="mono addr-val"><a href="${esc(a.web_url)}" target="_blank" rel="noopener">${esc(a.web_url)}</a></div></div><a class="btn small" href="${esc(a.web_url)}" target="_blank" rel="noopener">Open</a></div>`);
   }
   if (a.panel_url) {
-    rows.push(`<div class="addr-row"><div><div class="addr-label">This control panel</div><div class="mono addr-val"><a href="${esc(a.panel_url)}" target="_blank" rel="noopener">${esc(a.panel_url)}</a></div></div><button class="btn small" type="button" data-copy="${esc(a.panel_url)}">Copy</button></div>`);
+    rows.push(`<div class="addr-row"><div><div class="addr-label">Live panel link</div><div class="mono addr-val"><a href="${esc(a.panel_url)}" target="_blank" rel="noopener">${esc(a.panel_url)}</a></div></div><button class="btn small" type="button" data-copy="${esc(a.panel_url)}">Copy</button></div>`);
   }
-  $('#addressCard').innerHTML = `<div class="card-head"><h2>Addresses</h2><span class="pill ${stateCls}">${esc((a.state || 'unknown').toUpperCase())}</span></div>`
+  $('#addressCard').innerHTML = `<div class="pt-card-head"><h2>Connection</h2><span class="pill ${stateCls}">${esc((a.state || 'unknown').toUpperCase())}</span></div>`
     + (rows.join('') || '<p class="muted">No address yet. The server is still starting.</p>')
     + `<p class="muted small">Updated: ${esc(fmtTime(a.updated_at))}</p>`;
 }
 function renderWorld(d) {
-  const w = d.world || {}, p = d.plugins || {};
-  $('#worldCard').innerHTML = `<div class="card-head"><h2>World &amp; accounts</h2></div><table class="kv"><tbody>`
-    + `<tr><td>World name</td><td>${esc(w.name || 'world')}</td></tr>`
-    + `<tr><td>World size</td><td>${fmtBytes(w.size_bytes)}</td></tr>`
-    + `<tr><td>Paper plugins</td><td>${p.paper != null ? p.paper : '—'} jars</td></tr>`
-    + `<tr><td>Proxy plugins</td><td>${p.velocity != null ? p.velocity : '—'} jars</td></tr>`
-    + `<tr><td>nLogin database</td><td>${w.nlogin_present ? 'Saved on runner' : 'Not created yet'}${w.nlogin_accounts != null ? ' &middot; ' + w.nlogin_accounts + ' accounts' : ''}</td></tr>`
-    + `<tr><td>World saving</td><td>Not saved between restarts yet</td></tr>`
-    + `</tbody></table>`;
-}
-function renderServers(d) {
-  const servers = d.servers || [];
-  const net = d.network || {};
-  $('#serverList').innerHTML = servers.map((s) => `<button type="button" class="server-item ${state.consoleServer === s.console ? 'active' : ''}" data-server="${s.console}"><span class="dot ${s.running ? 'on' : 'off'}"></span><span class="server-item-main"><strong>${esc(s.name)}</strong><small>${esc(s.type)}</small></span></button>`).join('')
-    + `<button type="button" class="server-item ${state.consoleServer === 'all' ? 'active' : ''}" data-server="all"><span class="dot ${servers.some((s) => s.running) ? 'on' : 'off'}"></span><span class="server-item-main"><strong>All logs</strong><small>Full stack output</small></span></button>`;
-  $('#serverCards').innerHTML = servers.map((s) => `<div class="srv-card"><div class="srv-head"><div><strong>${esc(s.name)}</strong><small>${esc(s.type)}</small></div><span class="pill ${s.running ? 'ok' : 'bad'}">${s.running ? 'Running' : 'Stopped'}</span></div>`
-    + `<div class="srv-grid"><div><span>Port</span><b>${esc(s.port)}</b></div><div><span>PID</span><b>${s.pid || '—'}</b></div><div><span>CPU</span><b>${s.cpu_percent != null ? s.cpu_percent.toFixed(1) + '%' : '—'}</b></div><div><span>Memory</span><b>${fmtBytes(s.memory_bytes)}</b></div><div><span>Uptime</span><b>${fmtUptime(s.uptime_seconds)}</b></div><div><span>Players</span><b>${s.console === 'paper' && net.ok ? net.players_online : '—'}</b></div></div>`
-    + `<p class="muted small">${esc(s.note || '')}</p><button type="button" class="btn small" data-open-console="${s.console}">Open console</button></div>`).join('');
-}
-function renderProcesses(d) {
-  const procs = d.processes || [];
-  $('#procRows').innerHTML = procs.map((p) => `<tr><td><strong>${esc(p.name)}</strong><div class="muted small">${esc(p.role)}</div></td><td>${p.pid}</td><td>${p.cpu_percent.toFixed(1)}%</td><td>${fmtBytes(p.memory_bytes)}</td><td>${p.threads}</td><td>${fmtUptime(p.uptime_seconds)}</td></tr>`).join('')
-    || '<tr><td colspan="6" class="muted">No server process found</td></tr>';
-}
-function renderSpecs(d) {
-  const h = d.host;
+  const w = d.world || {}, p = d.plugins || {}, h = d.host || {};
   const rows = [
-    ['Hostname', h.hostname], ['Operating system', h.os], ['Kernel', h.kernel], ['CPU model', h.cpu_model],
-    ['CPU cores', h.cores + ' vCPU'], ['Total memory', fmtBytes(h.memory.total)],
-    ['Disk', `${fmtBytes(h.disk.total)} (${fmtBytes(h.disk.free)} free)`],
-    ['Java', h.java_version || '—'], ['Runner uptime', fmtUptime(h.uptime_seconds)], ['Hosting', h.runner || 'GitHub Actions runner']
+    ['World name', esc(w.name || 'world')],
+    ['World size', fmtBytes(w.size_bytes)],
+    ['Paper plugins', (p.paper != null ? p.paper : '—') + ' jars'],
+    ['Proxy plugins', (p.velocity != null ? p.velocity : '—') + ' jars'],
+    ['nLogin database', (w.nlogin_present ? 'Saved on runner' : 'Not created yet') + (w.nlogin_accounts != null ? ' &middot; ' + w.nlogin_accounts + ' accounts' : '')],
+    ['World saving', 'Every 5 minutes and on clean stop, restored on the next run'],
+    ['Java', esc(h.java_version || '—')],
+    ['Runner', esc(h.runner || 'GitHub Actions runner')],
+    ['Runner uptime', fmtUptime(h.uptime_seconds)]
   ];
-  let html = rows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('');
-  const runUrl = d.address_json && d.address_json.run_url;
-  if (runUrl) html += `<tr><td>Actions run</td><td><a href="${esc(runUrl)}" target="_blank" rel="noopener">Open logs / restart</a></td></tr>`;
-  $('#specRows').innerHTML = html;
+  $('#worldCard').innerHTML = `<div class="pt-card-head"><h2>Server info</h2></div>`
+    + `<table class="kv"><tbody>${rows.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</tbody></table>`;
 }
 async function refreshOverview() {
+  if (!state.user || isPendingUser()) return;
   try {
     const d = await api('/api/overview');
     state.overview = d;
-    renderSideAddresses(d);
     renderStats(d);
+    renderSideState(d);
+    renderAddresses(d);
     renderWorld(d);
-    renderServers(d);
-    renderProcesses(d);
-    renderSpecs(d);
     $('#overviewError').classList.add('hidden');
   } catch (e) {
     const el = $('#overviewError');
-    el.textContent = 'Could not load overview: ' + e.message;
+    el.textContent = 'Could not load server info: ' + e.message;
     el.classList.remove('hidden');
   }
 }
 
-// ------------------------------------------------------------------ console
+// ------------------------------------------------------------------ console log
 function syncConsoleButtons() {
   $$('#consoleServers .seg-btn').forEach((b) => b.classList.toggle('active', b.dataset.cserver === state.consoleServer));
-  $$('#serverList .server-item').forEach((b) => b.classList.toggle('active', b.dataset.server === state.consoleServer));
+}
+function logClass(line) {
+  if (/\b(ERROR|SEVERE|FATAL|Exception)\b/.test(line)) return 'l-err';
+  if (/\bWARN(ING)?\b/.test(line)) return 'l-warn';
+  if (/joined the game|left the game|Done \(|joined the network/.test(line)) return 'l-ok';
+  return 'l-info';
 }
 async function refreshConsole() {
+  if (!can('console_view')) return;
   try {
     const d = await api('/api/console?server=' + encodeURIComponent(state.consoleServer) + '&lines=400');
     const pre = $('#consoleOut');
-    pre.textContent = (d.lines || []).join('\n') || '(no log output yet)';
+    const lines = d.lines || [];
+    pre.innerHTML = lines.length
+      ? lines.map((line) => `<span class="${logClass(line)}">${esc(line)}</span>`).join('\n')
+      : '<span class="muted">(no log output yet)</span>';
     if ($('#autoScroll').checked) pre.scrollTop = pre.scrollHeight;
   } catch (e) {
     $('#consoleOut').textContent = 'Could not load console: ' + e.message;
@@ -253,6 +335,7 @@ async function refreshConsole() {
 }
 async function onCmdSubmit(ev) {
   ev.preventDefault();
+  if (!can('console_command')) { toast('You do not have permission to send commands', true); return; }
   const input = $('#cmdInput');
   const cmd = input.value.trim();
   if (!cmd) return;
@@ -265,6 +348,7 @@ async function onCmdSubmit(ev) {
     toast(e.message, true);
   }
 }
+
 // ------------------------------------------------------------------ files
 function parentPath(p) {
   const i = p.lastIndexOf('/');
@@ -284,24 +368,21 @@ async function loadFiles(path) {
   state.path = path || '';
   const errEl = $('#filesError');
   errEl.classList.add('hidden');
-  const admin = state.user.role === 'admin';
-  $('#newFileBtn').classList.toggle('hidden', !admin || !state.path);
-  $('#newDirBtn').classList.toggle('hidden', !admin || !state.path);
-  $('#uploadBtn').classList.toggle('hidden', !admin || !state.path);
+  applyUserToUi();
   try {
     const d = await api('/api/files?path=' + encodeURIComponent(state.path));
     renderBreadcrumb();
     const rows = [];
     if (state.path) {
-      rows.push(`<tr><td><button type="button" class="link" data-dir="${esc(parentPath(state.path))}">.. (up one folder)</button></td><td></td><td></td><td></td></tr>`);
+      rows.push(`<tr><td><button type="button" class="link" data-dir="${esc(parentPath(state.path))}">&larr; Up one folder</button></td><td></td><td></td><td></td></tr>`);
     }
     for (const e of d.entries) {
       const p = (state.path ? state.path + '/' : '') + e.name;
       const nameBtn = e.is_dir
-        ? `<button type="button" class="link" data-dir="${esc(p)}">&#128193; ${esc(e.name)}</button>`
-        : `<button type="button" class="link" data-file="${esc(p)}">&#128196; ${esc(e.name)}</button>`;
-      const dl = e.is_dir ? '' : `<a class="btn tiny" href="/api/file?raw=1&path=${encodeURIComponent(p)}">Download</a> `;
-      const del = admin ? `<button class="btn tiny danger" type="button" data-del="${esc(p)}">Delete</button>` : '';
+        ? `<button type="button" class="link" data-dir="${esc(p)}"><span class="file-ico dir">${ICON.folder}</span>${esc(e.name)}</button>`
+        : `<button type="button" class="link" data-file="${esc(p)}"><span class="file-ico">${ICON.file}</span>${esc(e.name)}</button>`;
+      const dl = e.is_dir || !can('files_view') ? '' : `<a class="btn tiny" href="/api/file?raw=1&path=${encodeURIComponent(p)}">Download</a> `;
+      const del = (!e.is_dir && can('files_delete')) ? `<button class="btn tiny danger" type="button" data-del="${esc(p)}">Delete</button>` : '';
       rows.push(`<tr><td>${nameBtn}</td><td>${e.is_dir ? '—' : fmtBytes(e.size)}</td><td>${esc(fmtTime(e.modified))}</td><td class="right">${dl}${del}</td></tr>`);
     }
     $('#fileRows').innerHTML = rows.join('') || '<tr><td colspan="4" class="muted">Empty folder</td></tr>';
@@ -360,10 +441,11 @@ async function deletePath(path) {
 
 // ------------------------------------------------------------------ plugins & uploads
 async function loadPlugins() {
+  if (!can('plugins_view')) return;
   try {
     const d = await api('/api/plugins');
-    const admin = state.user.role === 'admin';
-    const row = (p) => `<tr><td><strong>${esc(p.name)}</strong></td><td>${fmtBytes(p.size)}</td><td>${esc(fmtTime(p.modified))}</td><td class="right">${admin ? `<a class="btn tiny" href="/api/file?raw=1&path=${encodeURIComponent(p.path)}">Download</a> <button class="btn tiny danger" type="button" data-del-plugin="${esc(p.path)}">Delete</button>` : ''}</td></tr>`;
+    const manage = can('plugins_manage');
+    const row = (p) => `<tr><td><strong>${esc(p.name)}</strong></td><td>${fmtBytes(p.size)}</td><td>${esc(fmtTime(p.modified))}</td><td class="right"><a class="btn tiny" href="/api/file?raw=1&path=${encodeURIComponent(p.path)}">Download</a>${manage ? ` <button class="btn tiny danger" type="button" data-del-plugin="${esc(p.path)}">Delete</button>` : ''}</td></tr>`;
     $('#paperPlugins').innerHTML = (d.paper || []).map(row).join('') || '<tr><td colspan="4" class="muted">No plugins</td></tr>';
     $('#velocityPlugins').innerHTML = (d.velocity || []).map(row).join('') || '<tr><td colspan="4" class="muted">No plugins</td></tr>';
   } catch (e) {
@@ -398,15 +480,78 @@ async function handleUpload(dir, file) {
   else loadFiles(state.path);
 }
 
+// ------------------------------------------------------------------ users & permissions (admin)
+async function loadUsers() {
+  if (!state.user || state.user.role !== 'admin') return;
+  $('#usersError').classList.add('hidden');
+  try {
+    const d = await api('/api/users');
+    state.usersData = d;
+    renderUsers();
+  } catch (e) {
+    const el = $('#usersError');
+    el.textContent = e.message;
+    el.classList.remove('hidden');
+    $('#userRows').innerHTML = '';
+  }
+}
+function renderUsers() {
+  const d = state.usersData;
+  if (!d) return;
+  const rows = d.users.map((u) => {
+    const admin = u.role === 'admin';
+    const perms = admin ? d.all_perms : (u.perms || []);
+    const status = admin ? '<span class="pill ok">Admin</span>'
+      : (perms.length ? '<span class="pill ok">Active</span>' : '<span class="pill warn">No permissions</span>');
+    const checks = PERM_INFO.map(([key, label]) => {
+      const on = perms.indexOf(key) !== -1;
+      return `<label class="perm-item ${admin ? 'disabled' : ''}"><input type="checkbox" data-perm-user="${esc(u.username)}" data-perm="${key}" ${on ? 'checked' : ''} ${admin ? 'disabled' : ''}>${esc(label)}</label>`;
+    }).join('');
+    const del = admin ? '' : `<button class="btn tiny danger" type="button" data-del-user="${esc(u.username)}">Delete</button>`;
+    return `<tr><td><strong>${esc(u.username)}</strong><div class="muted small">${esc(fmtTime(u.created))}</div></td>`
+      + `<td>${status}</td><td><div class="perm-grid">${checks}</div></td><td class="right">${del}</td></tr>`;
+  }).join('');
+  $('#userRows').innerHTML = rows || '<tr><td colspan="4" class="muted">No users yet</td></tr>';
+}
+async function saveUserPerms(username, perms) {
+  try {
+    const r = await api('/api/users/perms', { method: 'POST', body: JSON.stringify({ username, perms }) });
+    const u = state.usersData.users.find((x) => x.username.toLowerCase() === r.username.toLowerCase());
+    if (u) u.perms = r.perms;
+    renderUsers();
+    toast('Saved permissions for ' + r.username);
+  } catch (e) {
+    toast(e.message, true);
+    loadUsers();
+  }
+}
+async function deleteUser(username) {
+  if (!confirm('Delete panel user ' + username + ' ?')) return;
+  try {
+    await api('/api/users/delete', { method: 'POST', body: JSON.stringify({ username }) });
+    toast('Deleted user ' + username);
+    loadUsers();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
 // ------------------------------------------------------------------ events
 function bindApp() {
   $('#authForm').addEventListener('submit', onAuthSubmit);
   $('#tabLogin').addEventListener('click', () => showAuth('login'));
   $('#tabRegister').addEventListener('click', () => showAuth('register'));
+  $('#pendingRefresh').addEventListener('click', async () => {
+    await syncMe();
+    if (!isPendingUser() && state.user) showApp();
+    else toast('Still no permissions yet', true);
+  });
+  $('#pendingLogout').addEventListener('click', logout);
   $('#logoutBtn').addEventListener('click', logout);
   $('#cmdForm').addEventListener('submit', onCmdSubmit);
   $('#editorClose').addEventListener('click', closeEditor);
   $('#editorSave').addEventListener('click', saveEditor);
+  $('#usersRefresh').addEventListener('click', loadUsers);
   $('#autoScroll').addEventListener('change', () => { if ($('#autoScroll').checked) refreshConsole(); });
   $('#consoleServers').addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-cserver]');
@@ -416,6 +561,7 @@ function bindApp() {
     refreshConsole();
   });
   $('#newFileBtn').addEventListener('click', async () => {
+    if (!can('files_edit')) { toast('You do not have permission to create files', true); return; }
     const name = prompt('New file name');
     if (!name) return;
     try {
@@ -427,6 +573,7 @@ function bindApp() {
     }
   });
   $('#newDirBtn').addEventListener('click', async () => {
+    if (!can('files_edit')) { toast('You do not have permission to create folders', true); return; }
     const name = prompt('New folder name');
     if (!name) return;
     try {
@@ -438,6 +585,7 @@ function bindApp() {
     }
   });
   $('#uploadBtn').addEventListener('click', () => {
+    if (!can('files_upload')) { toast('You do not have permission to upload files', true); return; }
     if (!state.path) { toast('Open a folder first', true); return; }
     state.uploadDir = state.path;
     state.uploadToPlugins = false;
@@ -447,11 +595,18 @@ function bindApp() {
     const file = ev.target.files[0];
     ev.target.value = '';
     if (!file || !state.uploadDir) return;
-    if (state.uploadToPlugins) state.tab = 'plugins';
     handleUpload(state.uploadDir, file);
   });
+  document.addEventListener('change', (ev) => {
+    const cb = ev.target.closest ? ev.target.closest('[data-perm-user]') : null;
+    if (!cb) return;
+    const username = cb.dataset.permUser;
+    const row = cb.closest('tr');
+    const perms = Array.from(row.querySelectorAll('[data-perm]:checked')).map((x) => x.dataset.perm);
+    saveUserPerms(username, perms);
+  });
   document.addEventListener('click', (ev) => {
-    const t = ev.target.closest('[data-tab],[data-copy],[data-dir],[data-file],[data-del],[data-del-plugin],[data-server],[data-open-console],[data-upload-dir]');
+    const t = ev.target.closest('[data-tab],[data-copy],[data-dir],[data-file],[data-del],[data-del-plugin],[data-del-user],[data-upload-dir]');
     if (!t) return;
     if (t.dataset.tab) switchTab(t.dataset.tab);
     if (t.dataset.copy !== undefined) copyText(t.dataset.copy);
@@ -459,10 +614,9 @@ function bindApp() {
     if (t.dataset.file) openFile(t.dataset.file);
     if (t.dataset.del) deletePath(t.dataset.del).then((ok) => { if (ok) loadFiles(state.path); });
     if (t.dataset.delPlugin) deletePath(t.dataset.delPlugin).then((ok) => { if (ok) loadPlugins(); });
-    if (t.dataset.openConsole) { state.consoleServer = t.dataset.openConsole; syncConsoleButtons(); switchTab('console'); }
-    if (t.dataset.server) { state.consoleServer = t.dataset.server; syncConsoleButtons(); switchTab('console'); }
+    if (t.dataset.delUser) deleteUser(t.dataset.delUser);
     if (t.dataset.uploadDir) {
-      if (state.user.role !== 'admin') { toast('Admin account needed to upload plugins', true); return; }
+      if (!can('plugins_manage')) { toast('You do not have permission to upload plugins', true); return; }
       state.uploadDir = t.dataset.uploadDir;
       state.uploadToPlugins = true;
       $('#uploadInput').click();

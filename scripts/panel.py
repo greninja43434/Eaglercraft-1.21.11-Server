@@ -45,6 +45,20 @@ NLOGIN_DB = os.path.join(ROOT, "velocity", "plugins", "nlogin", "nlogin.db")
 COOKIE_NAME = "panel_session"
 SESSION_TTL = 12 * 3600
 ALLOWED_ROOTS = ("server", "velocity", "limbo")
+PLUGIN_DIRS = ("server/plugins", "velocity/plugins")
+ALL_PERMS = [
+    "console_view", "console_command",
+    "files_view", "files_edit", "files_upload", "files_delete",
+    "plugins_view", "plugins_manage",
+]
+PERM_IMPLIES = {
+    "console_command": ["console_view"],
+    "files_edit": ["files_view"],
+    "files_upload": ["files_view"],
+    "files_delete": ["files_view"],
+    "plugins_manage": ["plugins_view"],
+}
+LEGACY_VIEW_PERMS = ["console_view", "files_view", "plugins_view"]
 UPLOAD_LIMIT = 60 * 1024 * 1024
 LOCK = threading.RLock()
 SESSIONS = {}
@@ -58,6 +72,32 @@ _JAVA_VERSION = {"value": None}
 
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat()
+
+
+def normalize_perms(perms):
+    if not isinstance(perms, (list, tuple)):
+        return []
+    chosen = [p for p in ALL_PERMS if p in perms]
+    for perm in list(chosen):
+        for extra in PERM_IMPLIES.get(perm, []):
+            if extra not in chosen:
+                chosen.append(extra)
+    return [p for p in ALL_PERMS if p in chosen]
+
+
+def user_perms(record):
+    role = record.get("role")
+    if role == "admin":
+        return list(ALL_PERMS)
+    if "perms" not in record and role == "viewer":
+        return list(LEGACY_VIEW_PERMS)
+    return normalize_perms(record.get("perms") or [])
+
+
+def has_perm(user, perm):
+    if user.get("role") == "admin":
+        return True
+    return perm in (user.get("perms") or [])
 
 
 def read_json_file(path, default):
@@ -674,7 +714,7 @@ def current_user(handler):
         user = users.get(session["username"])
         if not user:
             return None
-        return {"username": user["username"], "role": user["role"]}
+        return {"username": user["username"], "role": user["role"], "perms": user_perms(user)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -769,13 +809,21 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/overview":
                 return self.send_json(overview())
             if path == "/api/console":
+                if not has_perm(user, "console_view"):
+                    return self.send_error_json(403, "You do not have permission to view the console.")
                 return self.api_console(query)
             if path == "/api/files":
+                if not has_perm(user, "files_view"):
+                    return self.send_error_json(403, "You do not have permission to view files.")
                 return self.api_files(query, user)
             if path == "/api/file":
                 return self.api_file(query, user)
             if path == "/api/plugins":
+                if not has_perm(user, "plugins_view"):
+                    return self.send_error_json(403, "You do not have permission to view plugins.")
                 return self.send_json(plugin_lists())
+            if path == "/api/users":
+                return self.api_users(user)
             return self.send_error_json(404, "Not found.")
         except BrokenPipeError:
             pass
@@ -814,6 +862,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_mkdir(user)
             if path == "/api/delete":
                 return self.api_delete(user)
+            if path == "/api/users/perms":
+                return self.api_user_perms(user)
+            if path == "/api/users/delete":
+                return self.api_user_delete(user)
             self.read_body(4096)
             return self.send_error_json(404, "Not found.")
         except BrokenPipeError:
@@ -872,7 +924,7 @@ class Handler(BaseHTTPRequestHandler):
         with LOCK:
             SESSIONS[token] = {"username": username.lower(), "expires": time.time() + SESSION_TTL}
         return self.send_json(
-            {"ok": True, "user": {"username": record["username"], "role": record["role"]}},
+            {"ok": True, "user": {"username": record["username"], "role": record["role"], "perms": user_perms(record)}},
             extra=[("Set-Cookie", self.session_cookie(token, SESSION_TTL))],
         )
 
@@ -897,7 +949,8 @@ class Handler(BaseHTTPRequestHandler):
             salt = secrets.token_hex(16)
             record = {
                 "username": username,
-                "role": "viewer",
+                "role": "user",
+                "perms": [],
                 "salt": salt,
                 "hash": hash_password(password, salt),
                 "created": utc_now(),
@@ -907,7 +960,7 @@ class Handler(BaseHTTPRequestHandler):
             token = secrets.token_urlsafe(32)
             SESSIONS[token] = {"username": key, "expires": time.time() + SESSION_TTL}
         return self.send_json(
-            {"ok": True, "user": {"username": username, "role": "viewer"}},
+            {"ok": True, "user": {"username": username, "role": "user", "perms": []}},
             extra=[("Set-Cookie", self.session_cookie(token, SESSION_TTL))],
         )
 
@@ -953,8 +1006,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(400, "Command is empty.")
         if len(command) > 500:
             return self.send_error_json(400, "Command is too long.")
-        if user["role"] != "admin":
-            return self.send_error_json(403, "Only admin accounts can run commands.")
+        if not has_perm(user, "console_command"):
+            return self.send_error_json(403, "You do not have permission to send commands.")
         ok, output = run_console_command(command)
         if not ok:
             return self.send_error_json(502, output)
@@ -1002,6 +1055,9 @@ class Handler(BaseHTTPRequestHandler):
         safe = safe_rel(rel)
         if not safe:
             return self.send_error_json(400, "Path is not allowed.")
+        is_plugin = any(safe.startswith(d + "/") for d in PLUGIN_DIRS)
+        if not (has_perm(user, "files_view") or (is_plugin and has_perm(user, "plugins_view"))):
+            return self.send_error_json(403, "You do not have permission to view files.")
         target = os.path.join(ROOT, *safe.split("/"))
         if not os.path.isfile(target):
             return self.send_error_json(404, "File not found.")
@@ -1037,7 +1093,7 @@ class Handler(BaseHTTPRequestHandler):
             "modified": modified,
             "binary": binary,
             "content": content,
-            "editable": (not binary) and user["role"] == "admin",
+            "editable": (not binary) and has_perm(user, "files_edit"),
             "admin": user["role"] == "admin",
         })
 
@@ -1046,8 +1102,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_json()
         except ValueError as exc:
             return self.send_error_json(400, str(exc))
-        if user["role"] != "admin":
-            return self.send_error_json(403, "Only admin accounts can change files.")
+        if not has_perm(user, "files_edit"):
+            return self.send_error_json(403, "You do not have permission to edit files.")
         rel = str(data.get("path", "")).strip()
         content = data.get("content")
         if not isinstance(content, str):
@@ -1070,9 +1126,10 @@ class Handler(BaseHTTPRequestHandler):
         rel_dir = (query.get("path") or [""])[0].strip()
         overwrite = (query.get("overwrite") or ["0"])[0] == "1"
         filename = unquote(self.headers.get("X-Filename") or "").strip()
-        if user["role"] != "admin":
+        needed = "plugins_manage" if rel_dir.strip("/") in PLUGIN_DIRS else "files_upload"
+        if not has_perm(user, needed):
             self.read_body(4096)
-            return self.send_error_json(403, "Only admin accounts can upload files.")
+            return self.send_error_json(403, "You do not have permission to upload here.")
         safe_dir = safe_rel(rel_dir)
         if not safe_dir:
             self.read_body(4096)
@@ -1110,8 +1167,8 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_json()
         except ValueError as exc:
             return self.send_error_json(400, str(exc))
-        if user["role"] != "admin":
-            return self.send_error_json(403, "Only admin accounts can create folders.")
+        if not has_perm(user, "files_edit"):
+            return self.send_error_json(403, "You do not have permission to create folders.")
         safe = safe_rel(str(data.get("path", "")).strip())
         if not safe:
             return self.send_error_json(400, "Path is not allowed.")
@@ -1128,8 +1185,11 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_json()
         except ValueError as exc:
             return self.send_error_json(400, str(exc))
-        if user["role"] != "admin":
-            return self.send_error_json(403, "Only admin accounts can delete files.")
+        raw_path = str(data.get("path", "")).strip().replace("\\", "/").strip("/")
+        parent = raw_path.rsplit("/", 1)[0] if "/" in raw_path else ""
+        needed = "plugins_manage" if parent in PLUGIN_DIRS else "files_delete"
+        if not has_perm(user, needed):
+            return self.send_error_json(403, "You do not have permission to delete this.")
         safe = safe_rel(str(data.get("path", "")).strip())
         if not safe or safe in ALLOWED_ROOTS:
             return self.send_error_json(400, "This path cannot be deleted.")
@@ -1151,6 +1211,67 @@ class Handler(BaseHTTPRequestHandler):
             os.remove(target)
         persist_deleted(removed)
         return self.send_json({"ok": True, "removed": len(removed)})
+
+    # ---------------- users & permissions (admin only)
+    def api_users(self, user):
+        if user["role"] != "admin":
+            return self.send_error_json(403, "Only the admin can manage users.")
+        with LOCK:
+            records = load_users()["users"]
+            items = []
+            for record in records.values():
+                items.append({
+                    "username": record["username"],
+                    "role": record.get("role", "user"),
+                    "perms": user_perms(record),
+                    "created": record.get("created"),
+                })
+        items.sort(key=lambda r: (r["role"] != "admin", r["username"].lower()))
+        return self.send_json({"users": items, "all_perms": ALL_PERMS})
+
+    def api_user_perms(self, user):
+        if user["role"] != "admin":
+            self.read_body(4096)
+            return self.send_error_json(403, "Only the admin can change permissions.")
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        target = str(data.get("username", "")).strip().lower()
+        perms = normalize_perms(data.get("perms"))
+        with LOCK:
+            data_users = load_users()
+            record = data_users["users"].get(target)
+            if not record:
+                return self.send_error_json(404, "User not found.")
+            if record.get("role") == "admin":
+                return self.send_error_json(400, "The admin account always has all permissions.")
+            record["perms"] = perms
+            save_users(data_users)
+        return self.send_json({"ok": True, "username": record["username"], "perms": perms})
+
+    def api_user_delete(self, user):
+        if user["role"] != "admin":
+            self.read_body(4096)
+            return self.send_error_json(403, "Only the admin can delete users.")
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        target = str(data.get("username", "")).strip().lower()
+        with LOCK:
+            data_users = load_users()
+            record = data_users["users"].get(target)
+            if not record:
+                return self.send_error_json(404, "User not found.")
+            if record.get("role") == "admin" or target == user["username"].lower():
+                return self.send_error_json(400, "The admin account cannot be deleted.")
+            del data_users["users"][target]
+            save_users(data_users)
+            for token, session in list(SESSIONS.items()):
+                if session.get("username") == target:
+                    SESSIONS.pop(token, None)
+        return self.send_json({"ok": True, "username": record["username"]})
 
 
 def main():
