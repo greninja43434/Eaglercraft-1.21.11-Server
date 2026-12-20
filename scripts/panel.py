@@ -862,9 +862,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_mkdir(user)
             if path == "/api/delete":
                 return self.api_delete(user)
-            if path == "/api/users/perms":
+            if path == "/api/userperms":
                 return self.api_user_perms(user)
-            if path == "/api/users/delete":
+            if path == "/api/userdelete":
                 return self.api_user_delete(user)
             self.read_body(4096)
             return self.send_error_json(404, "Not found.")

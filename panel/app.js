@@ -515,7 +515,7 @@ function renderUsers() {
 }
 async function saveUserPerms(username, perms) {
   try {
-    const r = await api('/api/users/perms', { method: 'POST', body: JSON.stringify({ username, perms }) });
+    const r = await api('/api/userperms', { method: 'POST', body: JSON.stringify({ username, perms }) });
     const u = state.usersData.users.find((x) => x.username.toLowerCase() === r.username.toLowerCase());
     if (u) u.perms = r.perms;
     renderUsers();
@@ -528,7 +528,7 @@ async function saveUserPerms(username, perms) {
 async function deleteUser(username) {
   if (!confirm('Delete panel user ' + username + ' ?')) return;
   try {
-    await api('/api/users/delete', { method: 'POST', body: JSON.stringify({ username }) });
+    await api('/api/userdelete', { method: 'POST', body: JSON.stringify({ username }) });
     toast('Deleted user ' + username);
     loadUsers();
   } catch (e) {
