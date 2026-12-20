@@ -5,7 +5,11 @@
   var bar = document.createElement('div');
   bar.id = 'vstatus';
   document.body.appendChild(bar);
-  if (document.body.scrollHeight > 0) document.body.style.paddingTop = '46px';
+  function syncPad() {
+    var h = bar.offsetHeight || 46;
+    document.documentElement.style.setProperty('--vstatus-h', h + 'px');
+    document.body.style.paddingTop = h + 'px';
+  }
   var style = document.createElement('style');
   style.textContent = [
     '#vstatus{position:fixed;top:0;left:0;right:0;z-index:9999;display:flex;align-items:center;gap:12px;padding:8px 14px;background:#0b1220;border-bottom:1px solid #263144;font:12px/1.4 "Segoe UI",system-ui,sans-serif;color:#e6edf7;flex-wrap:wrap;min-height:44px;box-sizing:border-box}',
@@ -54,6 +58,7 @@
       items.push('<span class="vs-item vs-label">Status updated ' + esc(new Date(d.updated_at).toLocaleTimeString()) + '</span>');
     }
     bar.innerHTML = items.join('');
+    syncPad();
   }
 
   async function refresh() {
@@ -87,6 +92,8 @@
     }
   });
 
+  syncPad();
+  window.addEventListener('resize', syncPad);
   refresh();
   setInterval(refresh, 8000);
 })();

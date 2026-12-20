@@ -68,7 +68,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 
 /* ---------- layout ---------- */
 .pt { display: flex; min-height: 100vh; }
-.pt-side { width: 232px; flex: 0 0 232px; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; gap: 12px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+.pt-side { width: 232px; flex: 0 0 232px; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 14px 10px; gap: 12px; position: sticky; top: var(--vstatus-h, 0px); height: calc(100vh - var(--vstatus-h, 0px)); overflow-y: auto; }
 .pt-brand { display: flex; align-items: center; gap: 9px; padding: 2px 4px 6px; }
 .pt-brand strong { display: block; font-size: 14px; }
 .pt-brand small { display: block; color: var(--muted); font-size: 11px; }
@@ -89,7 +89,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .side-user small { color: var(--muted); font-size: 11px; }
 
 .pt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.pt-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 22px; background: var(--sidebar); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.pt-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 22px; background: var(--sidebar); border-bottom: 1px solid var(--line); position: sticky; top: var(--vstatus-h, 0px); z-index: 5; }
 .pt-crumb { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .pt-crumb .sep { color: var(--muted); }
 .state-pill { font-size: 11px; font-weight: 700; letter-spacing: .04em; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--muted); }
