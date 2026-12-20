@@ -513,6 +513,36 @@ function renderUsers() {
   }).join('');
   $('#userRows').innerHTML = rows || '<tr><td colspan="4" class="muted">No users yet</td></tr>';
 }
+function renderAddUserPerms() {
+  const el = $('#addUserPerms');
+  if (!el || el.dataset.ready === '1') return;
+  el.innerHTML = PERM_INFO.map(([key, label]) =>
+    `<label class="perm-item"><input type="checkbox" data-new-perm="${key}">${esc(label)}</label>`).join('');
+  el.dataset.ready = '1';
+}
+async function addUser(ev) {
+  ev.preventDefault();
+  const username = $('#addUserName').value.trim();
+  const password = $('#addUserPass').value;
+  const perms = $$('#addUserPerms input[data-new-perm]:checked').map((c) => c.dataset.newPerm);
+  const errEl = $('#addUserError');
+  const btn = $('#addUserBtn');
+  errEl.classList.add('hidden');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/usercreate', { method: 'POST', body: JSON.stringify({ username, password, perms }) });
+    toast('Added user ' + r.username);
+    $('#addUserName').value = '';
+    $('#addUserPass').value = '';
+    $$('#addUserPerms input[data-new-perm]').forEach((c) => { c.checked = false; });
+    await loadUsers();
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+  }
+}
 async function saveUserPerms(username, perms) {
   try {
     const r = await api('/api/userperms', { method: 'POST', body: JSON.stringify({ username, perms }) });
@@ -552,6 +582,8 @@ function bindApp() {
   $('#editorClose').addEventListener('click', closeEditor);
   $('#editorSave').addEventListener('click', saveEditor);
   $('#usersRefresh').addEventListener('click', loadUsers);
+  renderAddUserPerms();
+  $('#addUserForm').addEventListener('submit', addUser);
   $('#autoScroll').addEventListener('change', () => { if ($('#autoScroll').checked) refreshConsole(); });
   $('#consoleServers').addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-cserver]');

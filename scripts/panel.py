@@ -862,6 +862,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_mkdir(user)
             if path == "/api/delete":
                 return self.api_delete(user)
+            if path == "/api/usercreate":
+                return self.api_user_create(user)
             if path == "/api/userperms":
                 return self.api_user_perms(user)
             if path == "/api/userdelete":
@@ -1228,6 +1230,47 @@ class Handler(BaseHTTPRequestHandler):
                 })
         items.sort(key=lambda r: (r["role"] != "admin", r["username"].lower()))
         return self.send_json({"users": items, "all_perms": ALL_PERMS})
+
+    def api_user_create(self, user):
+        if user["role"] != "admin":
+            self.read_body(4096)
+            return self.send_error_json(403, "Only the admin can add users.")
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        username = str(data.get("username", "")).strip()
+        password = str(data.get("password", ""))
+        perms = normalize_perms(data.get("perms"))
+        if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", username):
+            return self.send_error_json(400, "Username must be 3 to 16 letters, numbers or _.")
+        if len(password) < 6:
+            return self.send_error_json(400, "Password must have at least 6 characters.")
+        if len(password) > 128:
+            return self.send_error_json(400, "Password is too long.")
+        key = username.lower()
+        with LOCK:
+            data_users = load_users()
+            if key in data_users["users"]:
+                return self.send_error_json(409, "That username already exists.")
+            salt = secrets.token_hex(16)
+            record = {
+                "username": username,
+                "role": "user",
+                "perms": perms,
+                "salt": salt,
+                "hash": hash_password(password, salt),
+                "created": utc_now(),
+            }
+            data_users["users"][key] = record
+            save_users(data_users)
+        return self.send_json({
+            "ok": True,
+            "username": record["username"],
+            "role": "user",
+            "perms": perms,
+            "created": record["created"],
+        })
 
     def api_user_perms(self, user):
         if user["role"] != "admin":
