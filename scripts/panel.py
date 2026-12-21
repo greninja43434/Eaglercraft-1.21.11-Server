@@ -1054,11 +1054,18 @@ class Handler(BaseHTTPRequestHandler):
             lines = max(1, min(2000, int((query.get("lines") or ["300"])[0])))
         except ValueError:
             lines = 300
+        if server == "all":
+            # Startup log first, then the optional playit.gg tunnel log.
+            merged = tail_lines(SERVER_LOG, lines) or []
+            playit_log = os.path.join(WORK_DIR, "playit.log")
+            playit_lines = tail_lines(playit_log, max(1, lines // 2))
+            if playit_lines:
+                merged = merged + ["--- playit.gg ---"] + playit_lines
+            return self.send_json({"server": server, "source": os.path.basename(SERVER_LOG), "lines": merged[-lines:]})
         candidates = {
             "paper": [os.path.join(WORK_DIR, "paper.log"), os.path.join(ROOT, "server", "logs", "latest.log"), SERVER_LOG],
             "velocity": [os.path.join(WORK_DIR, "velocity.log"), os.path.join(ROOT, "velocity", "logs", "latest.log"), SERVER_LOG],
             "limbo": [os.path.join(WORK_DIR, "limbo.log"), os.path.join(ROOT, "limbo", "logs", "latest.log"), SERVER_LOG],
-            "all": [SERVER_LOG],
         }.get(server, [SERVER_LOG])
         for path in candidates:
             result = tail_lines(path, lines)
