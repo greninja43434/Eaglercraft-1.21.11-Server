@@ -80,9 +80,19 @@ def find_tunnel(rundata, tunnel_id=None):
 
 
 def main():
-    key = os.environ.get("PLAYIT_KEY", "").strip()
+    # Accept the key with spaces, line breaks or surrounding quotes removed.
+    key = "".join(os.environ.get("PLAYIT_KEY", "").split()).strip("\"'")
     if not key:
         print("playit: no PLAYIT_KEY", file=sys.stderr)
+        return 2
+    if len(key) != 64 or any(c not in "0123456789abcdefABCDEF" for c in key):
+        # Never print the key itself; only its shape, so it can be checked.
+        print(
+            f"playit: PLAYIT_SECRET_KEY looks wrong (length {len(key)}). "
+            "The agent secret key is 64 hex characters from playit.toml "
+            "or the playit.gg Agent page. Paste only that value.",
+            file=sys.stderr,
+        )
         return 2
     try:
         rundata = api("/v1/agents/rundata", {}, key) or {}
