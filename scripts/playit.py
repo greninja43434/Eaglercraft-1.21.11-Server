@@ -55,7 +55,37 @@ def local_port_of(tunnel):
     return str(tunnel.get("local_port", ""))
 
 
+def srv_port(host):
+    """Playit Java tunnels publish the public port in a Minecraft SRV record."""
+    try:
+        url = f"https://dns.google/resolve?name=_minecraft._tcp.{host}&type=SRV"
+        req = urllib.request.Request(url, headers={"User-Agent": "eaglercraft-1.21.11-server"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.load(resp)
+        for ans in data.get("Answer") or []:
+            if ans.get("type") != 33:
+                continue
+            parts = str(ans.get("data", "")).split()
+            if len(parts) >= 4 and parts[2].isdigit() and parts[3].rstrip(".").lower() == host.lower():
+                return parts[2]
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
+def with_port(addr):
+    if not addr or ":" in addr:
+        return addr
+    port = srv_port(addr)
+    return f"{addr}:{port}" if port else addr
+
+
 def address_of(tunnel):
+    for entry in tunnel.get("connect_addresses") or []:
+        value = entry.get("value") if isinstance(entry, dict) else None
+        addr = str((value or {}).get("address") or "").strip()
+        if addr and ":" in addr:
+            return addr
     addr = str(tunnel.get("display_address") or "").strip()
     if addr:
         if ":" in addr:
@@ -65,13 +95,15 @@ def address_of(tunnel):
             port = port.get("from") or port.get("to")
         if port:
             return f"{addr}:{port}"
-        return addr
+        return with_port(addr)
     domain = tunnel.get("assigned_domain") or tunnel.get("custom_domain")
     port = tunnel.get("port")
     if domain and isinstance(port, dict):
         port = port.get("from") or port.get("to")
     if domain and port:
         return f"{domain}:{port}"
+    if domain:
+        return with_port(str(domain))
     return ""
 
 
