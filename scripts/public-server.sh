@@ -26,6 +26,8 @@ STATUS_WRITTEN=0
 ONLINE_PUBLISHED=0
 LAST_KEY=""
 LOGIN_KEY=""
+LAST_CHECK=0
+NEED_LOGIN_RETRY=0
 LAST_PUBLISH=0
 LAST_SUMMARY_KEY=""
 LAST_BACKUP_SIG=""
@@ -106,7 +108,6 @@ update_summary() {
         if [ -n "${3:-}" ]; then
             echo "| Control panel | ${3}/ |"
         fi
-        echo "| Browser raw HTTP link | http://${1}/ |"
         echo ""
         echo "Join with Java, then use \`/register <password> <password>\` and \`/login <password>\`."
         echo ""
@@ -235,8 +236,9 @@ cloudflared_loop() {
 }
 
 # Optional fixed playit.gg address (needs the PLAYIT_SECRET_KEY repository secret).
-# The free playit raw TCP tunnel to 127.0.0.1:25567 carries Minecraft Java and
-# the Eaglercraft browser page/WebSocket on one address: host:port.
+# The free playit Minecraft Java tunnel to 127.0.0.1:25567 carries Minecraft
+# Java TCP only; playit resets plain HTTP/WebSocket. The browser keeps the
+# Cloudflare HTTPS link. Pinggy stays on as fallback.
 playit_loop() {
     local key="$1"
     [ -n "$key" ] || return 0
@@ -251,7 +253,7 @@ playit_loop() {
         chmod +x "$PLAYIT_BIN"
     fi
     (umask 077; printf '%s' "$key" > "$PLAYIT_SECRET_FILE")
-    local addr="" last_addr="" last_try="" warned=0 agent_pid=""
+    local addr="" last_addr="" last_try="" warned=0 agent_pid="" misses=0
     log "Starting the playit.gg agent so the dashboard can see it online..."
     while true; do
         # Keep the agent running first. The playit.gg wizard needs the agent
@@ -276,15 +278,27 @@ playit_loop() {
             last_try="$try_out"
         fi
         if [ -n "$addr" ]; then
+            misses=0
             if [ "$addr" != "$last_addr" ]; then
                 log "playit.gg tunnel ready at $addr"
                 last_addr="$addr"
                 printf '%s\n' "$addr" > "$ADDR/playit.tmp" && mv "$ADDR/playit.tmp" "$ADDR/playit"
             fi
-        elif [ "$warned" = "0" ]; then
-            log "WARNING: playit.gg tunnel not ready yet; keeping Pinggy and Cloudflare. Last output:"
-            printf '%s\n' "$try_out" | tail -n 5 | sed 's/^/    /' | while IFS= read -r line; do log "$line"; done
-            warned=1
+        else
+            if [ -n "$last_addr" ]; then
+                misses=$((misses + 1))
+                if [ "$misses" -ge 4 ]; then
+                    log "playit.gg tunnel is gone; falling back to Pinggy for the Java address"
+                    rm -f "$ADDR/playit"
+                    last_addr=""
+                    misses=0
+                fi
+            fi
+            if [ "$warned" = "0" ]; then
+                log "WARNING: playit.gg tunnel not ready yet; keeping Pinggy and Cloudflare. Last output:"
+                printf '%s\n' "$try_out" | tail -n 5 | sed 's/^/    /' | while IFS= read -r line; do log "$line"; done
+                warned=1
+            fi
         fi
         sleep 15
     done
@@ -560,9 +574,10 @@ while true; do
     panel_url="$(cat "$ADDR/panel" 2>/dev/null || true)"
     playit_addr="$(cat "$ADDR/playit" 2>/dev/null || true)"
     if [ -n "$playit_addr" ]; then
-        # One fixed address for Java and the browser (plain HTTP page + ws://).
+        # Free playit Minecraft Java tunnels carry Minecraft TCP only: playit
+        # resets plain HTTP/WebSocket requests. Use it for the fixed Java
+        # address, and keep the Cloudflare HTTPS link for the browser.
         java_addr="$playit_addr"
-        web_url="http://${playit_addr}"
     fi
     PANEL_URL_RESULT="$panel_url"
     key="$java_addr|$web_url|$panel_url"
@@ -577,18 +592,33 @@ while true; do
         java_host="${java_addr%%:*}"
         java_port="${java_addr##*:}"
 
-        if [ "$key" != "$LAST_KEY" ]; then
+        # Run the public checks when the address changes, every 5 minutes,
+        # and again every 90 seconds while the Java login test has not passed.
+        checks_due=0
+        if [ "$key" != "$LAST_KEY" ] || [ $((now - LAST_CHECK)) -ge 300 ]; then
+            checks_due=1
+        fi
+        if [ "$NEED_LOGIN_RETRY" = "1" ] && [ $((now - LAST_PUBLISH)) -ge 90 ]; then
+            checks_due=1
+        fi
+        if [ "$checks_due" = "1" ]; then
             LOCAL_PING_RESULT="$(python3 "$ROOT/scripts/mc_ping.py" 127.0.0.1 25567 6 || true)"
             JAVA_PING_RESULT="$(python3 "$ROOT/scripts/mc_ping.py" "$java_host" "$java_port" 10 || true)"
-            WEB_HTTP_RESULT="$(curl -sS -m 12 -o /dev/null -w '%{http_code}' "http://${java_addr}/" 2>/dev/null || true)"
-            WEB_HTTPS_HTTP_RESULT=""
+            WEB_HTTP_RESULT="$(curl -sS -m 12 -o /dev/null -w '%{http_code}' "${web_url:-http://${java_addr}}/" 2>/dev/null || true)"
+            WEB_HTTPS_HTTP_RESULT="$WEB_HTTP_RESULT"
             if [ -n "$web_url" ]; then
                 WEB_HTTPS_HTTP_RESULT="$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "${web_url}/" 2>/dev/null || true)"
             fi
-            if [ "$java_addr" != "$LOGIN_KEY" ]; then
+            if [ "$java_addr" != "$LOGIN_KEY" ] || [ "$NEED_LOGIN_RETRY" = "1" ]; then
                 run_login_test "$java_addr"
                 LOGIN_KEY="$java_addr"
+                NEED_LOGIN_RETRY=0
+                case "$LOGIN_TEST_RESULT" in
+                    *'"joined":true'*|*'"joined": true'*) ;;
+                    *) NEED_LOGIN_RETRY=1 ;;
+                esac
             fi
+            LAST_CHECK="$now"
         fi
 
         write_and_publish online "$java_addr" "$web_url" "$LOGIN_TEST_RESULT"

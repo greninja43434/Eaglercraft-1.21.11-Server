@@ -45,7 +45,7 @@ if not online:
     web_url = ""
     panel_url = ""
 
-raw_url = f"http://{java_addr}/" if java_addr else ""
+raw_url = f"{web_url}/" if web_url else (f"http://{java_addr}/" if java_addr else "")
 checks = None
 if online:
     checks = {
@@ -95,12 +95,12 @@ status = {
         "java_heap_paper": "-Xms4G -Xmx10G",
         "java_heap_velocity": "-Xms256M -Xmx1G",
         "java_heap_limbo": "-Xms128M -Xmx512M",
-        "network": "GitHub Actions runner; Pinggy TCP tunnel; Cloudflare quick tunnel",
+        "network": "GitHub Actions runner; playit.gg fixed Java tunnel with Pinggy TCP fallback; Cloudflare quick tunnel",
     },
     "run_url": os.environ.get("RUN_URL", ""),
     "note": (
         "This file updates every minute on the 'status' branch. "
-        "The Java address changes when the free Pinggy tunnel reconnects (about every 60 minutes). "
+        "The Java address is fixed while the playit.gg tunnel is active. The browser link uses a Cloudflare quick tunnel. "
         "GitHub Actions stops each job after about 6 hours; the next run starts a new server with the saved world "
         "from the 'world-data' branch (saved every 5 minutes and on clean stop)."
     ),
@@ -116,16 +116,15 @@ repo_url = f"https://github.com/{os.environ.get('GITHUB_REPOSITORY', '')}"
 lines = ["Eaglercraft 1.21.11 Server - status", f"Updated (UTC): {now}", f"State: {(status['state']).upper()}", ""]
 if online:
     lines += [
-        f"Java Edition + raw Eaglercraft address: {java_addr}",
+        f"Minecraft Java address: {java_addr}",
         f"Browser URL: {web_url + '/' if web_url else 'not ready yet'}",
-        f"Browser HTTP URL: {raw_url}",
         f"Control panel: {panel_url + '/' if panel_url else 'not ready yet'}",
         "",
         "How to join (Java 1.7 - 1.21.11):",
         f"  1. Add server {java_addr} in Minecraft.",
         "  2. Join, then use /register <password> <password> and /login <password>.",
         "",
-        "Browser: open the HTTPS URL, click WASM or JS, wait for the game to load,",
+        "Browser: open the browser URL, click WASM or JS, wait for the game to load,",
         "then join the server shown in the list (the page points at the same host).",
         "",
         "Checks:",
