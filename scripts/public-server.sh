@@ -251,11 +251,20 @@ playit_loop() {
         chmod +x "$PLAYIT_BIN"
     fi
     (umask 077; printf '%s' "$key" > "$PLAYIT_SECRET_FILE")
-    local addr=""
-    local last_try=""
-    local warned=0
-    log "Setting up the playit.gg tunnel to 127.0.0.1:25567..."
+    local addr="" last_addr="" last_try="" warned=0 agent_pid=""
+    log "Starting the playit.gg agent so the dashboard can see it online..."
     while true; do
+        # Keep the agent running first. The playit.gg wizard needs the agent
+        # online before it lets a person add the tunnel.
+        if [ -z "$agent_pid" ] || ! kill -0 "$agent_pid" 2>/dev/null; then
+            if [ -n "$agent_pid" ]; then
+                log "playit.gg agent stopped; restarting it"
+            fi
+            sleep 3
+            "$PLAYIT_BIN" --secret-path "$PLAYIT_SECRET_FILE" >> "$WORK/playit.log" 2>&1 &
+            agent_pid=$!
+            echo "$agent_pid" > "$ADDR/playit-agent.pid"
+        fi
         PLAYIT_KEY="$key" python3 "$ROOT/scripts/playit.py" > "$WORK/playit.addr" 2> "$WORK/playit.try.log" || true
         addr="$(tail -1 "$WORK/playit.addr" 2>/dev/null || true)"
         local try_out
@@ -264,23 +273,18 @@ playit_loop() {
             printf '%s\n' "$try_out" >> "$WORK/playit.log"
             last_try="$try_out"
         fi
-        if [ -n "$addr" ]; then break; fi
-        if [ "$warned" = "0" ]; then
+        if [ -n "$addr" ]; then
+            if [ "$addr" != "$last_addr" ]; then
+                log "playit.gg tunnel ready at $addr"
+                last_addr="$addr"
+                printf '%s\n' "$addr" > "$ADDR/playit.tmp" && mv "$ADDR/playit.tmp" "$ADDR/playit"
+            fi
+        elif [ "$warned" = "0" ]; then
             log "WARNING: playit.gg tunnel not ready yet; keeping Pinggy and Cloudflare. Last output:"
             printf '%s\n' "$try_out" | tail -n 5 | sed 's/^/    /' | while IFS= read -r line; do log "$line"; done
             warned=1
         fi
-        sleep 20
-    done
-    log "playit.gg tunnel ready at $addr"
-    while true; do
-        printf '%s\n' "$addr" > "$ADDR/playit.tmp" && mv "$ADDR/playit.tmp" "$ADDR/playit"
-        "$PLAYIT_BIN" --secret-path "$PLAYIT_SECRET_FILE" >> "$WORK/playit.log" 2>&1 &
-        local agent_pid=$!
-        echo "$agent_pid" > "$ADDR/playit-agent.pid"
-        wait "$agent_pid" 2>/dev/null || true
-        rm -f "$ADDR/playit" "$ADDR/playit-agent.pid"
-        sleep 3
+        sleep 15
     done
 }
 
