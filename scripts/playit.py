@@ -56,9 +56,16 @@ def local_port_of(tunnel):
 
 
 def address_of(tunnel):
-    addr = tunnel.get("display_address")
+    addr = str(tunnel.get("display_address") or "").strip()
     if addr:
-        return str(addr)
+        if ":" in addr:
+            return addr
+        port = tunnel.get("port")
+        if isinstance(port, dict):
+            port = port.get("from") or port.get("to")
+        if port:
+            return f"{addr}:{port}"
+        return addr
     domain = tunnel.get("assigned_domain") or tunnel.get("custom_domain")
     port = tunnel.get("port")
     if domain and isinstance(port, dict):
@@ -96,12 +103,20 @@ def main():
         return 2
     try:
         rundata = api("/v1/agents/rundata", {}, key) or {}
-        agent_id = rundata.get("agent_id")
-        if not agent_id:
-            raise RuntimeError("playit: no agent id in account data")
-        addr = find_tunnel(rundata)
-        if not addr:
-            print(f"playit: creating TCP tunnel for 127.0.0.1:{LOCAL_PORT}", file=sys.stderr)
+    except Exception as exc:  # noqa: BLE001
+        print(str(exc), file=sys.stderr)
+        return 1
+    agent_id = rundata.get("agent_id")
+    if not agent_id:
+        print("playit: no agent id in account data", file=sys.stderr)
+        return 1
+    addr = find_tunnel(rundata)
+    if not addr:
+        # Normal playit.gg agents have a read-only key, so the tunnel must be
+        # made once in the playit.gg dashboard. Use that tunnel when it appears.
+        created = None
+        create_error = ""
+        try:
             created = api(
                 "/v1/tunnels/create",
                 {
@@ -131,22 +146,50 @@ def main():
                 },
                 key,
             )
-            tunnel_id = created.get("id") if isinstance(created, dict) else None
+        except Exception as exc:  # noqa: BLE001
+            create_error = str(exc)
+        tunnel_id = created.get("id") if isinstance(created, dict) else None
+        if tunnel_id:
             for _ in range(30):
                 time.sleep(1)
-                rundata = api("/v1/agents/rundata", {}, key) or {}
-                addr = find_tunnel(rundata, tunnel_id) if tunnel_id else find_tunnel(rundata)
-                if not addr:
-                    addr = find_tunnel(rundata)
+                try:
+                    rundata = api("/v1/agents/rundata", {}, key) or {}
+                except Exception:  # noqa: BLE001
+                    continue
+                addr = find_tunnel(rundata, tunnel_id) or find_tunnel(rundata)
                 if addr:
                     break
-        if not addr:
-            raise RuntimeError("playit: tunnel exists but has no address yet")
-        print(addr)
-        return 0
-    except Exception as exc:  # noqa: BLE001
-        print(str(exc), file=sys.stderr)
+        else:
+            # Keep looking for a tunnel made in the dashboard before reporting.
+            for _ in range(3):
+                if "NotAllowedWithReadOnly" not in create_error:
+                    break
+                time.sleep(2)
+                try:
+                    rundata = api("/v1/agents/rundata", {}, key) or {}
+                except Exception:  # noqa: BLE001
+                    continue
+                addr = find_tunnel(rundata)
+                if addr:
+                    break
+            if not addr:
+                if "NotAllowedWithReadOnly" in create_error:
+                    print(
+                        "playit: no TCP tunnel to 127.0.0.1:25567 on this agent yet. "
+                        "The agent key is read-only, so make the tunnel in the playit.gg "
+                        "dashboard: Tunnels -> Add Tunnel -> Other (TCP), agent = your "
+                        "eaglercraft agent, local IP 127.0.0.1, local port 25567. "
+                        "The server checks for it every 20 seconds and uses it automatically.",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(create_error or "playit: could not list or create a tunnel", file=sys.stderr)
+                return 1
+    if not addr:
+        print("playit: tunnel exists but has no address yet", file=sys.stderr)
         return 1
+    print(addr)
+    return 0
 
 
 if __name__ == "__main__":

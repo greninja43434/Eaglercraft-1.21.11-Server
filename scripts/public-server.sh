@@ -252,14 +252,26 @@ playit_loop() {
     fi
     (umask 077; printf '%s' "$key" > "$PLAYIT_SECRET_FILE")
     local addr=""
+    local last_try=""
+    local warned=0
     log "Setting up the playit.gg tunnel to 127.0.0.1:25567..."
-    addr="$(PLAYIT_KEY="$key" python3 "$ROOT/scripts/playit.py" 2>>"$WORK/playit.log" | tail -1)" || addr=""
-    if [ -z "$addr" ]; then
-        log "WARNING: playit.gg setup failed; keeping Pinggy and Cloudflare. Last output:"
-        tail -n 5 "$WORK/playit.log" 2>/dev/null | sed 's/^/    /'
-        rm -f "$PLAYIT_SECRET_FILE"
-        return 0
-    fi
+    while true; do
+        PLAYIT_KEY="$key" python3 "$ROOT/scripts/playit.py" > "$WORK/playit.addr" 2> "$WORK/playit.try.log" || true
+        addr="$(tail -1 "$WORK/playit.addr" 2>/dev/null || true)"
+        local try_out
+        try_out="$(cat "$WORK/playit.try.log" 2>/dev/null || true)"
+        if [ -n "$try_out" ] && [ "$try_out" != "$last_try" ]; then
+            printf '%s\n' "$try_out" >> "$WORK/playit.log"
+            last_try="$try_out"
+        fi
+        if [ -n "$addr" ]; then break; fi
+        if [ "$warned" = "0" ]; then
+            log "WARNING: playit.gg tunnel not ready yet; keeping Pinggy and Cloudflare. Last output:"
+            printf '%s\n' "$try_out" | tail -n 5 | sed 's/^/    /' | while IFS= read -r line; do log "$line"; done
+            warned=1
+        fi
+        sleep 20
+    done
     log "playit.gg tunnel ready at $addr"
     while true; do
         printf '%s\n' "$addr" > "$ADDR/playit.tmp" && mv "$ADDR/playit.tmp" "$ADDR/playit"
