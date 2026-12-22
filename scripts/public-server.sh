@@ -26,6 +26,7 @@ STATUS_WRITTEN=0
 ONLINE_PUBLISHED=0
 LAST_KEY=""
 LOGIN_KEY=""
+BOT_INSTALL_PID=""
 LAST_CHECK=0
 NEED_LOGIN_RETRY=0
 LAST_PUBLISH=0
@@ -153,12 +154,14 @@ cleanup() {
     if [ "$RESTART_AFTER_STOP" = "1" ] && [ $(( $(date +%s) - START_TS )) -ge 180 ] \
         && [ -n "${PUBLISH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
         log "Asking GitHub to start the next server run now"
-        curl -sS -m 15 -o /dev/null -X POST \
+        if ! curl -fsS -m 15 -o /dev/null -X POST \
             -H "Authorization: Bearer $PUBLISH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/public-server.yml/dispatches" \
-            -d '{"ref":"main"}' || true
+            -d '{"ref":"main"}'; then
+            log "WARNING: could not request the next run; the watchdog will start it within 5 minutes"
+        fi
     fi
 }
 trap cleanup EXIT
@@ -436,6 +439,11 @@ publish_panel_backup() {
 run_login_test() {
     local java_addr="$1" host port
     LOGIN_TEST_RESULT=""
+    # The login bot installs in the background during startup.
+    if [ -n "$BOT_INSTALL_PID" ]; then
+        wait "$BOT_INSTALL_PID" 2>/dev/null || true
+        BOT_INSTALL_PID=""
+    fi
     if [ ! -f "$ROOT/scripts/login_test.js" ] || [ ! -d "$BOT_DIR/node_modules/mineflayer" ] || ! command -v node >/dev/null 2>&1; then
         return 0
     fi
@@ -446,39 +454,68 @@ run_login_test() {
 }
 
 # ---------------------------------------------------------------- dependencies
-if [ ! -f "$ROOT/limbo/server.jar" ]; then
-    log "Downloading NanoLimbo 1.12.0..."
-    curl -fsSL --retry 3 -o "$ROOT/limbo/server.jar" \
-        "https://github.com/Nan1t/NanoLimbo/releases/download/v1.12.0/NanoLimbo.jar" || {
-        log "ERROR: NanoLimbo download failed"
-        exit 1
-    }
-fi
-
-if [ ! -f "$ROOT/server/server.jar" ]; then
-    log "Downloading Paper 1.21.11 (latest stable build)..."
-    PAPER_URL="$(curl -fsSL -H 'User-Agent: eaglercraft-server-setup' \
-        'https://fill.papermc.io/v3/projects/paper/versions/1.21.11/builds' | \
-        python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["downloads"]["server:default"]["url"])')" || {
-        log "ERROR: could not get the Paper download URL"
-        exit 1
-    }
-    curl -fsSL --retry 3 -o "$ROOT/server/server.jar" "$PAPER_URL" || {
-        log "ERROR: Paper download failed"
-        exit 1
-    }
-fi
-
-if [ ! -x "$CLOUDFLARED_BIN" ]; then
-    log "Downloading cloudflared..."
-    if curl -fsSL --retry 3 -o "$CLOUDFLARED_BIN" \
-        "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"; then
-        chmod +x "$CLOUDFLARED_BIN"
-    else
-        log "WARNING: cloudflared download failed; HTTPS browser link will be skipped"
-        rm -f "$CLOUDFLARED_BIN"
+# Downloads run in the background while the panel data and world restore, so
+# they do not add time to a restart.
+prepare_downloads() {
+    if [ ! -f "$ROOT/limbo/server.jar" ]; then
+        log "Downloading NanoLimbo 1.12.0..."
+        curl -fsSL --retry 3 -o "$ROOT/limbo/server.jar" \
+            "https://github.com/Nan1t/NanoLimbo/releases/download/v1.12.0/NanoLimbo.jar" || {
+            log "ERROR: NanoLimbo download failed"
+            return 1
+        }
     fi
+
+    if [ ! -f "$ROOT/server/server.jar" ]; then
+        log "Downloading Paper 1.21.11 (latest stable build)..."
+        local paper_url
+        paper_url="$(curl -fsSL -H 'User-Agent: eaglercraft-server-setup' \
+            'https://fill.papermc.io/v3/projects/paper/versions/1.21.11/builds' | \
+            python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["downloads"]["server:default"]["url"])')" || {
+            log "ERROR: could not get the Paper download URL"
+            return 1
+        }
+        curl -fsSL --retry 3 -o "$ROOT/server/server.jar" "$paper_url" || {
+            log "ERROR: Paper download failed"
+            return 1
+        }
+    fi
+
+    if [ ! -x "$CLOUDFLARED_BIN" ]; then
+        log "Downloading cloudflared..."
+        if curl -fsSL --retry 3 -o "$CLOUDFLARED_BIN" \
+            "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"; then
+            chmod +x "$CLOUDFLARED_BIN"
+        else
+            log "WARNING: cloudflared download failed; HTTPS browser link will be skipped"
+            rm -f "$CLOUDFLARED_BIN"
+        fi
+    fi
+
+    if [ -n "${PLAYIT_KEY_VALUE:-}" ] && [ ! -x "$PLAYIT_BIN" ]; then
+        log "Downloading the playit.gg agent..."
+        if curl -fsSL --retry 3 -o "$PLAYIT_BIN" \
+            "https://github.com/playit-cloud/playit-agent/releases/download/v2.1.1/playit-linux-amd64"; then
+            chmod +x "$PLAYIT_BIN"
+        else
+            rm -f "$PLAYIT_BIN"
+        fi
+    fi
+    return 0
+}
+
+if [ ! -d "$BOT_DIR/node_modules/mineflayer" ] && command -v npm >/dev/null 2>&1; then
+    (
+        mkdir -p "$BOT_DIR" && cd "$BOT_DIR" || exit 0
+        npm init -y >/dev/null 2>&1
+        timeout 240 npm install mineflayer@4.39.1 --no-audit --no-fund >/dev/null 2>&1
+        log "Java login test bot install finished"
+    ) &
+    BOT_INSTALL_PID=$!
 fi
+
+prepare_downloads &
+DEPS_PID=$!
 
 # ------------------------------------------------------- restore panel data
 if [ -n "${GITHUB_REPOSITORY:-}" ]; then
@@ -486,6 +523,11 @@ if [ -n "${GITHUB_REPOSITORY:-}" ]; then
     restore_world
 else
     log "GITHUB_REPOSITORY is not set; skipping panel data and world restore"
+fi
+
+if ! wait "$DEPS_PID"; then
+    log "ERROR: dependency download failed"
+    exit 1
 fi
 
 # ------------------------------------------------------- enable Paper RCON (local only)
