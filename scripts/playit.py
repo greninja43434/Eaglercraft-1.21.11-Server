@@ -151,3 +151,5 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# Restart trigger: pick up the new playit secret.
