@@ -261,7 +261,9 @@ playit_loop() {
                 log "playit.gg agent stopped; restarting it"
             fi
             sleep 3
-            "$PLAYIT_BIN" --secret-path "$PLAYIT_SECRET_FILE" >> "$WORK/playit.log" 2>&1 &
+            rm -f "$WORK/playit.sock"
+            "$PLAYIT_BIN" --ipc socket --socket-path "$WORK/playit.sock" \
+                --secret-path "$PLAYIT_SECRET_FILE" >> "$WORK/playit.log" 2>&1 &
             agent_pid=$!
             echo "$agent_pid" > "$ADDR/playit-agent.pid"
         fi
