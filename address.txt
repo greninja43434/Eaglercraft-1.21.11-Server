@@ -1,0 +1,24 @@
+Eaglercraft 1.21.11 Server - status
+Updated (UTC): 2026-12-26T18:56:37+00:00
+State: ONLINE
+
+Minecraft Java address: edu-game.tun.ply.gg:45732
+Browser URL: https://pills-cage-nice-fascinating.trycloudflare.com/
+Control panel: https://cars-components-int-regardless.trycloudflare.com/
+
+How to join (Java 1.7 - 1.21.11):
+  1. Add server edu-game.tun.ply.gg:45732 in Minecraft.
+  2. Join, then use /register <password> <password> and /login <password>.
+
+Browser: open the browser URL, click WASM or JS, wait for the game to load,
+then join the server shown in the list (the page points at the same host).
+
+Checks:
+  Public Java ping: {"ok": true, "host": "edu-game.tun.ply.gg", "port": 45732, "version": "Velocity 1.7.2-1.21.11", "protocol": 769, "players_online": 0, "players_max": 500, "motd": "Eaglercraft 1.21.11 | Java + Browser"}
+  Public Java login test: {"ok": true, "joined": true, "username": "JavaSelfTest", "version": "1.21.11", "host": "edu-game.tun.ply.gg", "port": 45732, "position": {"x": 4, "y": 70, "z": 9}, "dimension": "overworld", "players_seen": 1, "error": null}
+  Raw HTTP status: 200; HTTPS HTTP status: 200
+
+Specs: GitHub-hosted ubuntu-latest runner (public repo): 4 vCPU, 16 GB RAM, 14 GB SSD.
+Server max players: 500. World is saved to the 'world-data' branch every 5 minutes and on clean stop, and restored on the next run.
+Server log and manual restart: https://github.com/greninja43434/Eaglercraft-1.21.11-Server/actions/runs/51957417659
+Latest address: https://github.com/greninja43434/Eaglercraft-1.21.11-Server/blob/status/address.txt

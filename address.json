@@ -1,0 +1,77 @@
+{
+  "state": "online",
+  "online": true,
+  "updated_at": "2026-12-26T18:56:37+00:00",
+  "java_address": "edu-game.tun.ply.gg:45732",
+  "web_url": "https://pills-cage-nice-fascinating.trycloudflare.com/",
+  "panel_url": "https://cars-components-int-regardless.trycloudflare.com/",
+  "raw_url": "https://pills-cage-nice-fascinating.trycloudflare.com/",
+  "how_to_join": {
+    "java": "In Minecraft Java Edition (1.7 to 1.21.11), add a server with address edu-game.tun.ply.gg:45732. Then run /register <password> <password> and /login <password>.",
+    "browser_https": "https://pills-cage-nice-fascinating.trycloudflare.com/ (click JS or WASM)",
+    "browser_http": "https://pills-cage-nice-fascinating.trycloudflare.com/"
+  },
+  "checks": {
+    "public_java_ping": {
+      "ok": true,
+      "host": "edu-game.tun.ply.gg",
+      "port": 45732,
+      "version": "Velocity 1.7.2-1.21.11",
+      "protocol": 769,
+      "players_online": 0,
+      "players_max": 500,
+      "motd": "Eaglercraft 1.21.11 | Java + Browser"
+    },
+    "public_java_login_test": {
+      "ok": true,
+      "joined": true,
+      "username": "JavaSelfTest",
+      "version": "1.21.11",
+      "host": "edu-game.tun.ply.gg",
+      "port": 45732,
+      "position": {
+        "x": 4,
+        "y": 70,
+        "z": 9
+      },
+      "dimension": "overworld",
+      "players_seen": 1,
+      "error": null
+    },
+    "local_java_ping": {
+      "ok": true,
+      "host": "127.0.0.1",
+      "port": 25567,
+      "version": "Velocity 1.7.2-1.21.11",
+      "protocol": 769,
+      "players_online": 0,
+      "players_max": 500,
+      "motd": "Eaglercraft 1.21.11 | Java + Browser"
+    },
+    "raw_http_status": "200",
+    "https_http_status": "200"
+  },
+  "server": {
+    "name": "Eaglercraft 1.21.11 Server",
+    "proxy": "Velocity 3.5.0 with EaglerXServer and nLogin",
+    "java_versions": "1.7 to 1.21.11 (ViaVersion, ViaBackwards, ViaRewind)",
+    "backend": "Paper 1.21.11 with TuffX, TuffXPlus, TAB, ProtocolLib",
+    "auth_limbo": "NanoLimbo 1.12.0",
+    "max_players": 500,
+    "world": "Saved automatically every 5 minutes and on clean stop to the 'world-data' branch, and restored on the next run."
+  },
+  "runner": {
+    "host": "GitHub Actions 1000000081",
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "cpu_model": "AMD EPYC 7763 64-Core Processor",
+    "vcpu": 4,
+    "memory_gb": 15.6,
+    "disk": "14 GB SSD (GitHub-hosted ubuntu-latest runner)",
+    "java_heap_paper": "-Xms4G -Xmx10G",
+    "java_heap_velocity": "-Xms256M -Xmx1G",
+    "java_heap_limbo": "-Xms128M -Xmx512M",
+    "network": "GitHub Actions runner; playit.gg fixed Java tunnel with Pinggy TCP fallback; Cloudflare quick tunnel"
+  },
+  "run_url": "https://github.com/greninja43434/Eaglercraft-1.21.11-Server/actions/runs/51957417659",
+  "note": "This file updates every minute on the 'status' branch. The Java address is fixed while the playit.gg tunnel is active. The browser link uses a Cloudflare quick tunnel. GitHub Actions stops each job after about 6 hours; the next run starts a new server with the saved world from the 'world-data' branch (saved every 5 minutes and on clean stop)."
+}
