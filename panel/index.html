@@ -158,13 +158,15 @@
           <div class="pt-card-head">
             <div id="filePath" class="breadcrumb"></div>
             <div class="btn-row">
+              <button class="btn small" id="selectAllBtn" type="button">Select all</button>
+              <button class="btn small danger" id="deleteSelBtn" type="button" disabled>Delete</button>
               <button class="btn small" id="newFileBtn" type="button">New file</button>
               <button class="btn small" id="newDirBtn" type="button">New folder</button>
               <button class="btn small primary" id="uploadBtn" type="button">Upload</button>
               <input type="file" id="uploadInput" hidden>
             </div>
           </div>
-          <div class="table-wrap"><table><thead><tr><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead><tbody id="fileRows"></tbody></table></div>
+          <div class="table-wrap"><table id="filesTable"><thead><tr><th class="sel-col"></th><th>Name</th><th>Size</th><th>Modified</th><th></th></tr></thead><tbody id="fileRows"></tbody></table></div>
           <p id="filesError" class="form-error hidden"></p>
         </div>
       </section>

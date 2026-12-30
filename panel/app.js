@@ -158,6 +158,9 @@ function applyUserToUi() {
   $('#newFileBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
   $('#newDirBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
   $('#uploadBtn').classList.toggle('hidden', !can('files_upload') || !state.path);
+  const canDelete = can('files_delete') || can('plugins_manage');
+  $('#selectAllBtn').classList.toggle('hidden', !canDelete || !state.path);
+  $('#deleteSelBtn').classList.toggle('hidden', !canDelete || !state.path);
   $$('[data-upload-dir]').forEach((b) => b.classList.toggle('hidden', !can('plugins_manage')));
   if (tabs.indexOf(state.tab) === -1) state.tab = tabs[0] || 'console';
 }
@@ -451,17 +454,57 @@ function renderBreadcrumb() {
   }
   $('#filePath').innerHTML = html.join('');
 }
+function updateFileButtons() {
+  const checks = $$('#fileRows [data-check]');
+  const chosen = checks.filter((c) => c.checked).length;
+  const all = checks.length > 0 && chosen === checks.length;
+  const selBtn = $('#selectAllBtn');
+  const delBtn = $('#deleteSelBtn');
+  selBtn.textContent = all ? 'Clear selection' : 'Select all';
+  selBtn.disabled = checks.length === 0;
+  delBtn.disabled = chosen === 0;
+  delBtn.textContent = chosen ? `Delete (${chosen})` : 'Delete';
+}
+function toggleSelectAll() {
+  const checks = $$('#fileRows [data-check]');
+  const all = checks.length > 0 && checks.every((c) => c.checked);
+  checks.forEach((c) => { c.checked = !all; });
+  updateFileButtons();
+}
+async function deleteSelected() {
+  const paths = $$('#fileRows [data-check]:checked').map((c) => c.dataset.check);
+  if (!paths.length) return;
+  if (!can('files_delete') && !can('plugins_manage')) { toast('You do not have permission to delete files', true); return; }
+  if (!confirm('Delete ' + paths.length + ' selected item' + (paths.length === 1 ? '' : 's') + '?')) return;
+  const btn = $('#deleteSelBtn');
+  btn.disabled = true;
+  let done = 0;
+  const failed = [];
+  for (const path of paths) {
+    try {
+      await api('/api/delete', { method: 'POST', body: JSON.stringify({ path, recursive: true }) });
+      done++;
+    } catch (e) {
+      failed.push(path + ': ' + e.message);
+    }
+  }
+  if (failed.length) toast('Deleted ' + done + ', failed ' + failed.length + ' (' + failed[0] + ')', true);
+  else toast('Deleted ' + done + ' item' + (done === 1 ? '' : 's'));
+  loadFiles(state.path);
+}
 async function loadFiles(path) {
   state.path = path || '';
   const errEl = $('#filesError');
   errEl.classList.add('hidden');
   applyUserToUi();
+  const canDelete = can('files_delete') || can('plugins_manage');
+  $('#filesTable').classList.toggle('no-select', !canDelete);
   try {
     const d = await api('/api/files?path=' + encodeURIComponent(state.path));
     renderBreadcrumb();
     const rows = [];
     if (state.path) {
-      rows.push(`<tr><td><button type="button" class="link" data-dir="${esc(parentPath(state.path))}">&larr; Up one folder</button></td><td></td><td></td><td></td></tr>`);
+      rows.push(`<tr><td class="sel-col"></td><td><button type="button" class="link" data-dir="${esc(parentPath(state.path))}">&larr; Up one folder</button></td><td></td><td></td><td></td></tr>`);
     }
     for (const e of d.entries) {
       const p = (state.path ? state.path + '/' : '') + e.name;
@@ -470,14 +513,16 @@ async function loadFiles(path) {
         : `<button type="button" class="link" data-file="${esc(p)}"><span class="file-ico">${ICON.file}</span>${esc(e.name)}</button>`;
       const dl = e.is_dir || !can('files_view') ? '' : `<a class="btn tiny" href="/api/file?raw=1&path=${encodeURIComponent(p)}">Download</a> `;
       const del = (!e.is_dir && can('files_delete')) ? `<button class="btn tiny danger" type="button" data-del="${esc(p)}">Delete</button>` : '';
-      rows.push(`<tr><td>${nameBtn}</td><td>${e.is_dir ? '—' : fmtBytes(e.size)}</td><td>${esc(fmtTime(e.modified))}</td><td class="right">${dl}${del}</td></tr>`);
+      const check = `<td class="sel-col"><input type="checkbox" data-check="${esc(p)}" aria-label="Select ${esc(e.name)}"></td>`;
+      rows.push(`<tr>${check}<td>${nameBtn}</td><td>${e.is_dir ? '—' : fmtBytes(e.size)}</td><td>${esc(fmtTime(e.modified))}</td><td class="right">${dl}${del}</td></tr>`);
     }
-    $('#fileRows').innerHTML = rows.join('') || '<tr><td colspan="4" class="muted">Empty folder</td></tr>';
+    $('#fileRows').innerHTML = rows.join('') || '<tr><td colspan="5" class="muted">Empty folder</td></tr>';
   } catch (e) {
     errEl.textContent = e.message;
     errEl.classList.remove('hidden');
     $('#fileRows').innerHTML = '';
   }
+  updateFileButtons();
 }
 async function openFile(path) {
   try {
@@ -721,7 +766,11 @@ function bindApp() {
     if (!file || !state.uploadDir) return;
     handleUpload(state.uploadDir, file);
   });
+  $('#selectAllBtn').addEventListener('click', toggleSelectAll);
+  $('#deleteSelBtn').addEventListener('click', deleteSelected);
   document.addEventListener('change', (ev) => {
+    const check = ev.target.closest ? ev.target.closest('[data-check]') : null;
+    if (check) { updateFileButtons(); return; }
     const cb = ev.target.closest ? ev.target.closest('[data-perm-user]') : null;
     if (!cb) return;
     const username = cb.dataset.permUser;
