@@ -1168,7 +1168,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_user_perms(user)
             if path == "/api/userdelete":
                 return self.api_user_delete(user)
-            if path == "/api/version/swap":
+            if path in ("/api/version-swap", "/api/version/swap"):
                 return self.api_version_swap(user)
             self.read_body(4096)
             return self.send_error_json(404, "Not found.")

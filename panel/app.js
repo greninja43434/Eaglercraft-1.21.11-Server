@@ -826,7 +826,7 @@ async function installVersion() {
   state.versionBusy = true;
   renderVersionControls();
   try {
-    const r = await api('/api/version/swap', { method: 'POST', body: JSON.stringify({ server: 'paper', software, version }) });
+    const r = await api('/api/version-swap', { method: 'POST', body: JSON.stringify({ server: 'paper', software, version }) });
     if (r.job) {
       state.versionData.job = r.job;
       renderVersionControls();
