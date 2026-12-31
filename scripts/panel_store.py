@@ -26,7 +26,7 @@ def backup(store_dir, nlogin_db, out_tar):
     try:
         stage = os.path.join(tmp, "stage")
         os.makedirs(stage, exist_ok=True)
-        for name in ("users.json", "deleted.json", "revision"):
+        for name in ("users.json", "deleted.json", "revision", "server-selection.json"):
             path = os.path.join(store_dir, name)
             if os.path.isfile(path):
                 shutil.copy2(path, os.path.join(stage, name))
@@ -59,7 +59,7 @@ def restore(repo_root, store_dir, tar_path):
             except TypeError:
                 tar.extractall(tmp)
         os.makedirs(store_dir, exist_ok=True)
-        for name in ("users.json", "deleted.json", "revision"):
+        for name in ("users.json", "deleted.json", "revision", "server-selection.json"):
             path = os.path.join(tmp, name)
             if os.path.isfile(path):
                 shutil.copy2(path, os.path.join(store_dir, name))

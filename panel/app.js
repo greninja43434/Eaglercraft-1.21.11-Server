@@ -10,7 +10,8 @@ const PERM_INFO = [
   ['files_upload', 'Upload files'],
   ['files_delete', 'Delete files'],
   ['plugins_view', 'View plugins'],
-  ['plugins_manage', 'Upload and delete plugins']
+  ['plugins_manage', 'Upload and delete plugins'],
+  ['versions_manage', 'Change server version and software']
 ];
 
 const ICON = {
@@ -27,6 +28,7 @@ const state = {
   authMode: 'login', overviewTimer: null, consoleTimer: null, meTimer: null,
   editorPath: null, uploadDir: null, uploadToPlugins: false, overview: null,
   usersData: null, powerBusy: false,
+  versionData: null, versionTimer: null, versionSoftware: null, versionVersion: null, versionBusy: false,
   history: { cpu: [], mem: [], net: [] }
 };
 
@@ -107,6 +109,7 @@ function allowedTabs() {
   if (can('console_view')) tabs.push('console');
   if (can('files_view')) tabs.push('files');
   if (can('plugins_view')) tabs.push('plugins');
+  if (can('versions_manage')) tabs.push('versions');
   if (state.user && state.user.role === 'admin') tabs.push('users');
   return tabs;
 }
@@ -117,7 +120,7 @@ function isPendingUser() {
 
 // ------------------------------------------------------------------ auth & shell
 function stopTimers() {
-  for (const key of ['overviewTimer', 'consoleTimer', 'meTimer']) {
+  for (const key of ['overviewTimer', 'consoleTimer', 'versionTimer', 'meTimer']) {
     if (state[key]) clearInterval(state[key]);
     state[key] = null;
   }
@@ -223,9 +226,10 @@ function switchTab(tab) {
   $$('.view').forEach((v) => v.classList.add('hidden'));
   const view = $('#view-' + tab);
   if (view) view.classList.remove('hidden');
-  const titles = { console: 'Console', files: 'Files', plugins: 'Plugins', users: 'Users' };
+  const titles = { console: 'Console', files: 'Files', plugins: 'Plugins', versions: 'Versions', users: 'Users' };
   $('#pageTitle').textContent = titles[tab] || 'Console';
   if (state.consoleTimer) { clearInterval(state.consoleTimer); state.consoleTimer = null; }
+  if (state.versionTimer) { clearInterval(state.versionTimer); state.versionTimer = null; }
   if (tab === 'console') {
     refreshConsole();
     state.consoleTimer = setInterval(() => { if (!document.hidden) refreshConsole(); }, 2500);
@@ -233,6 +237,10 @@ function switchTab(tab) {
   }
   if (tab === 'files') loadFiles(state.path);
   if (tab === 'plugins') loadPlugins();
+  if (tab === 'versions') {
+    loadVersions();
+    state.versionTimer = setInterval(() => { if (!document.hidden) loadVersions(); }, 2500);
+  }
   if (tab === 'users') loadUsers();
 }
 
@@ -284,6 +292,8 @@ function renderOverview(d) {
     const st = btn.querySelector('[data-srv-state]');
     const memEl = btn.querySelector('[data-use-mem]');
     const cpuEl = btn.querySelector('[data-use-cpu]');
+    const typeEl = btn.querySelector('[data-srv-type]');
+    if (typeEl && srv.type) typeEl.textContent = srv.type;
     const limitLabel = srv.memory_limit_label || fmtBytes(srv.memory_limit_bytes);
     if (dot) dot.classList.toggle('on', !!srv.running);
     if (st) st.textContent = srv.running ? 'Online' : 'Offline';
@@ -294,7 +304,7 @@ function renderOverview(d) {
   const sel = selectedServer(d);
   const allowed = can('server_control');
   $('#selName').textContent = meta.name;
-  $('#selType').textContent = meta.type;
+  $('#selType').textContent = (sel && sel.type) ? sel.type : meta.type;
   $('#selDot').classList.toggle('on', !!(sel && sel.running));
   $$('#view-console [data-power]').forEach((btn) => {
     const action = btn.dataset.power;
@@ -698,6 +708,138 @@ async function deleteUser(username) {
   }
 }
 
+// ------------------------------------------------------------------ versions
+function initVersionServers() {
+  const d = state.versionData;
+  if (!d) return;
+  const sel = $('#verServer');
+  if (sel.dataset.ready === '1') return;
+  sel.innerHTML = (d.servers || []).map((s) => `<option value="${esc(s.id)}">${esc(s.name)}${s.changeable ? '' : ' (fixed)'}</option>`).join('');
+  sel.value = 'paper';
+  sel.dataset.ready = '1';
+}
+function renderVersionControls() {
+  const d = state.versionData;
+  if (!d) return;
+  const softwareList = d.software || [];
+  const serverId = $('#verServer').value || 'paper';
+  const srv = (d.servers || []).find((s) => s.id === serverId) || { changeable: serverId === 'paper' };
+  const softwareEl = $('#verSoftware');
+  const versionEl = $('#verVersion');
+  const softwareSig = softwareList.map((s) => s.id).join(',');
+  if (softwareEl.dataset.sig !== softwareSig) {
+    softwareEl.innerHTML = softwareList.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+    softwareEl.dataset.sig = softwareSig;
+  }
+  if (!state.versionSoftware || !softwareList.some((s) => s.id === state.versionSoftware)) {
+    state.versionSoftware = (d.current && d.current.software) || (softwareList[0] && softwareList[0].id) || 'paper';
+  }
+  softwareEl.value = state.versionSoftware;
+  const versions = (d.versions && d.versions[state.versionSoftware]) || [];
+  const versionSig = state.versionSoftware + ':' + versions.join(',');
+  if (versionEl.dataset.sig !== versionSig) {
+    versionEl.innerHTML = versions.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+    versionEl.dataset.sig = versionSig;
+  }
+  if (!state.versionVersion || versions.indexOf(state.versionVersion) === -1) {
+    state.versionVersion = (d.current && d.current.version && versions.indexOf(d.current.version) !== -1)
+      ? d.current.version : (versions[0] || '');
+  }
+  versionEl.value = state.versionVersion;
+  const meta = softwareList.find((s) => s.id === state.versionSoftware) || {};
+  $('#verNote').textContent = (srv && srv.note ? srv.note + ' ' : '') + (meta.note || '');
+  const cur = d.current || {};
+  $('#verCurrent').textContent = 'Current Survival software: ' + (cur.display || '—');
+  $('#verDeleteList').innerHTML = (d.delete_items || []).map((x) => `<li>${esc(x)}</li>`).join('');
+  $('#verKeepList').innerHTML = (d.keep_items || []).map((x) => `<li>${esc(x)}</li>`).join('');
+  const job = d.job || { status: 'idle' };
+  const busy = job.status === 'running' || state.versionBusy;
+  const changeable = !!(srv && srv.changeable);
+  softwareEl.disabled = busy || !changeable;
+  versionEl.disabled = busy || !changeable;
+  const btn = $('#verInstall');
+  btn.disabled = busy || !changeable || !state.versionSoftware || !state.versionVersion;
+  const chosenMeta = softwareList.find((s) => s.id === state.versionSoftware) || { name: state.versionSoftware };
+  btn.textContent = busy ? 'Installing...' : ('Install ' + chosenMeta.name + ' ' + state.versionVersion);
+  const jobEl = $('#verJob');
+  if (job.status && job.status !== 'idle') {
+    jobEl.className = 'ver-job ' + esc(job.status);
+    jobEl.innerHTML = `<strong>${esc(String(job.status).toUpperCase())}</strong> <span>${esc(job.message || job.step || '')}</span>`;
+  } else {
+    jobEl.className = 'ver-job hidden';
+    jobEl.textContent = '';
+  }
+}
+async function loadVersions() {
+  if (!can('versions_manage')) return;
+  const errEl = $('#verError');
+  errEl.classList.add('hidden');
+  try {
+    const d = await api('/api/version');
+    state.versionData = d;
+    initVersionServers();
+    renderVersionControls();
+  } catch (e) {
+    errEl.textContent = 'Could not load versions: ' + e.message;
+    errEl.classList.remove('hidden');
+  }
+}
+async function pollVersionJob() {
+  try {
+    for (let i = 0; i < 90; i++) {
+      await new Promise((res) => setTimeout(res, 1500));
+      if (state.tab !== 'versions') break;
+      const d = await api('/api/version');
+      state.versionData = d;
+      renderVersionControls();
+      const job = d.job || {};
+      if (job.status !== 'running') {
+        state.versionBusy = false;
+        if (job.status === 'done') toast(job.message || 'Version installed');
+        else if (job.status === 'failed') toast(job.message || 'Version install failed', true);
+        renderVersionControls();
+        refreshOverview();
+        break;
+      }
+    }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    state.versionBusy = false;
+    renderVersionControls();
+  }
+}
+async function installVersion() {
+  if (!can('versions_manage')) { toast('You do not have permission to change the server version', true); return; }
+  const d = state.versionData;
+  if (!d || state.versionBusy) return;
+  const serverId = $('#verServer').value || 'paper';
+  const srv = (d.servers || []).find((s) => s.id === serverId) || {};
+  if (!srv.changeable) { toast('Only the Survival server can change version', true); return; }
+  const software = state.versionSoftware, version = state.versionVersion;
+  const meta = (d.software || []).find((s) => s.id === software) || { name: software };
+  if (!software || !version) return;
+  const text = 'Install ' + meta.name + ' ' + version + ' on the Survival server?\n\n'
+    + 'This stops the Survival server and deletes:\n- server/plugins\n- server/logs\n- server/versions\n- world folders\n- server/bukkit.yml\n- server/server.jar\n\n'
+    + 'It keeps the server/config folder and server/server.properties.\nPlayers will be disconnected.';
+  if (!confirm(text)) return;
+  state.versionBusy = true;
+  renderVersionControls();
+  try {
+    const r = await api('/api/version/swap', { method: 'POST', body: JSON.stringify({ server: 'paper', software, version }) });
+    if (r.job) {
+      state.versionData.job = r.job;
+      renderVersionControls();
+    }
+    toast('Install started: ' + meta.name + ' ' + version);
+    pollVersionJob();
+  } catch (e) {
+    state.versionBusy = false;
+    toast(e.message, true);
+    renderVersionControls();
+  }
+}
+
 // ------------------------------------------------------------------ events
 function bindApp() {
   $('#authForm').addEventListener('submit', onAuthSubmit);
@@ -768,6 +910,18 @@ function bindApp() {
   });
   $('#selectAllBtn').addEventListener('click', toggleSelectAll);
   $('#deleteSelBtn').addEventListener('click', deleteSelected);
+  $('#verRefresh').addEventListener('click', loadVersions);
+  $('#verServer').addEventListener('change', renderVersionControls);
+  $('#verSoftware').addEventListener('change', () => {
+    state.versionSoftware = $('#verSoftware').value;
+    state.versionVersion = null;
+    renderVersionControls();
+  });
+  $('#verVersion').addEventListener('change', () => {
+    state.versionVersion = $('#verVersion').value;
+    renderVersionControls();
+  });
+  $('#verInstall').addEventListener('click', installVersion);
   document.addEventListener('change', (ev) => {
     const check = ev.target.closest ? ev.target.closest('[data-check]') : null;
     if (check) { updateFileButtons(); return; }

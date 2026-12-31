@@ -134,6 +134,10 @@ cleanup() {
         kill "$PANEL_PID" 2>/dev/null || true
     fi
     rm -f "$PLAYIT_SECRET_FILE" 2>/dev/null || true
+    if [ -f "$WORK/world-reset.requested" ]; then
+        rm -f "$WORK/world-reset.requested"
+        reset_world_backup
+    fi
     if [ -n "$SERVER_PID" ]; then
         kill -TERM -- "-$SERVER_PID" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null || true
         if [ "$CLEAN_STOP" = "1" ]; then
@@ -383,6 +387,23 @@ save_world() {
     fi
 }
 
+# Replace the saved world with a reset marker after a version change deletes
+# the world folders, so the old world does not come back on the next run.
+reset_world_backup() {
+    local tmp tar
+    tmp="$(mktemp -d)"
+    tar="$tmp/world-data.tar.gz"
+    if python3 "$ROOT/scripts/world_store.py" clear "$tar"; then
+        if publish_world "$tar"; then
+            LAST_WORLD_HASH=""
+            log "Cleared the saved world so old worlds are not restored after the version change"
+        fi
+    else
+        log "WARNING: could not make the world reset backup"
+    fi
+    rm -rf "$tmp"
+}
+
 restore_panel_data() {
     local tmp="$WORK/panel-restore"
     rm -rf "$tmp"
@@ -466,20 +487,15 @@ prepare_downloads() {
         }
     fi
 
-    if [ ! -f "$ROOT/server/server.jar" ]; then
-        log "Downloading Paper 1.21.11 (latest stable build)..."
-        local paper_url
-        paper_url="$(curl -fsSL -H 'User-Agent: eaglercraft-server-setup' \
-            'https://fill.papermc.io/v3/projects/paper/versions/1.21.11/builds' | \
-            python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["downloads"]["server:default"]["url"])')" || {
-            log "ERROR: could not get the Paper download URL"
-            return 1
-        }
-        curl -fsSL --retry 3 -o "$ROOT/server/server.jar" "$paper_url" || {
-            log "ERROR: Paper download failed"
-            return 1
-        }
+    log "Preparing the selected server software..."
+    local sv_out
+    if ! sv_out="$(python3 "$ROOT/scripts/server_version.py" ensure "$ROOT/server" \
+        "$STORE_DIR/server-selection.json" "$WORK/server-jar.json" 2>&1)"; then
+        log "ERROR: server software download failed"
+        printf '%s\n' "$sv_out" | tail -n 5 | sed 's/^/    /'
+        return 1
     fi
+    printf '%s\n' "$sv_out" | while IFS= read -r line; do log "$line"; done
 
     if [ ! -x "$CLOUDFLARED_BIN" ]; then
         log "Downloading cloudflared..."
@@ -514,15 +530,20 @@ if [ ! -d "$BOT_DIR/node_modules/mineflayer" ] && command -v npm >/dev/null 2>&1
     BOT_INSTALL_PID=$!
 fi
 
+# Restore panel data first so the saved server version selection is known
+# before the server jar download starts. World restore runs while downloads
+# finish in the background.
+if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    restore_panel_data
+else
+    log "GITHUB_REPOSITORY is not set; skipping panel data restore"
+fi
+
 prepare_downloads &
 DEPS_PID=$!
 
-# ------------------------------------------------------- restore panel data
 if [ -n "${GITHUB_REPOSITORY:-}" ]; then
-    restore_panel_data
     restore_world
-else
-    log "GITHUB_REPOSITORY is not set; skipping panel data and world restore"
 fi
 
 if ! wait "$DEPS_PID"; then
@@ -580,7 +601,7 @@ else
     tail -n 20 "$WORK/panel.log" | sed 's/^/    /'
 fi
 
-log "Paper 1.21.11 is ready. Starting public tunnels..."
+log "Survival server is ready. Starting public tunnels..."
 pinggy_loop &
 TUNNEL_PIDS+=($!)
 cloudflared_loop web 25567 "$ADDR/web" "$CF_LOG" "$ADDR/cf.pid" &
@@ -624,6 +645,11 @@ while true; do
     PANEL_URL_RESULT="$panel_url"
     key="$java_addr|$web_url|$panel_url"
     now="$(date +%s)"
+
+    if [ -f "$WORK/world-reset.requested" ]; then
+        rm -f "$WORK/world-reset.requested"
+        reset_world_backup
+    fi
 
     if [ $((now - LAST_WORLD_BACKUP)) -ge "$WORLD_BACKUP_INTERVAL" ]; then
         save_world 1

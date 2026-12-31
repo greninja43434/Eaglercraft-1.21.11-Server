@@ -1,7 +1,7 @@
 #!/bin/bash
 # Starts and supervises the whole stack on one GitHub runner (about 16 GB RAM):
-# Velocity proxy (port 25567), NanoLimbo auth server (port 25566) and
-# Paper 1.21.11 survival server (port 25565).
+# Velocity proxy (port 25567), NanoLimbo auth server (port 25566) and the
+# Survival server (port 25565, server/server.jar set by the panel Versions tab).
 # Each server can be started, stopped or restarted alone from the panel by
 # writing start|stop|restart to /tmp/mc-public/control/<name>.cmd.
 set -u
@@ -149,7 +149,7 @@ echo "[startup] Starting NanoLimbo auth server on port 25566 (max ${LIMBO_XMX}).
 start_one limbo
 wait_for_port 127.0.0.1 25566 "NanoLimbo" || exit 1
 
-echo "[startup] Starting Paper 1.21.11 server on port 25565 (${PAPER_XMS} to ${PAPER_XMX})..."
+echo "[startup] Starting the Survival server (server.jar) on port 25565 (${PAPER_XMS} to ${PAPER_XMX})..."
 start_one paper
 
 # ---------------------------------------------------------------- supervisor loop

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Backup and restore Paper world folders and server access files (ops, whitelist, bans)."""
+import io
 import os
 import shutil
 import sys
 import tarfile
 import tempfile
+
+RESET_MARKER = "WORLD_RESET"
 
 # Small server files that must survive restarts (operators, whitelist, bans).
 EXTRA_FILES = (
@@ -27,6 +30,33 @@ def world_dirs(server_dir):
     except OSError:
         pass
     return found
+
+
+def configured_level(server_dir):
+    try:
+        with open(os.path.join(server_dir, "server.properties"), encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("level-name="):
+                    name = line.split("=", 1)[1].strip()
+                    if name and "/" not in name and name not in (".", ".."):
+                        return name
+    except OSError:
+        pass
+    return "world"
+
+
+def world_folders(server_dir):
+    """Return all world folder names in server_dir (level.dat or level-name based)."""
+    names = set(world_dirs(server_dir))
+    level = configured_level(server_dir)
+    wanted = (level, level + "_nether", level + "_the_end", "world", "world_nether", "world_the_end")
+    try:
+        for entry in os.listdir(server_dir):
+            if entry in wanted and os.path.isdir(os.path.join(server_dir, entry)):
+                names.add(entry)
+    except OSError:
+        pass
+    return sorted(names)
 
 
 def backup(server_dir, out_tar):
@@ -59,6 +89,17 @@ def safe_name(name):
     return name
 
 
+def clear(out_tar):
+    """Write a reset archive so the next run does not restore old worlds."""
+    os.makedirs(os.path.dirname(os.path.abspath(out_tar)), exist_ok=True)
+    data = b"World folders were deleted on a server version change.\n"
+    with tarfile.open(out_tar, "w:gz") as tar:
+        info = tarfile.TarInfo(RESET_MARKER)
+        info.size = len(data)
+        tar.addfile(info, io.BytesIO(data))
+    return 0
+
+
 def restore(server_dir, tar_path):
     tmp = tempfile.mkdtemp()
     try:
@@ -74,6 +115,18 @@ def restore(server_dir, tar_path):
                 tar.extractall(tmp, filter="data")
             except TypeError:
                 tar.extractall(tmp)
+        if os.path.isfile(os.path.join(tmp, RESET_MARKER)):
+            removed = []
+            for name in world_folders(server_dir):
+                safe = safe_name(name)
+                if not safe:
+                    continue
+                path = os.path.join(server_dir, safe)
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                    removed.append(safe)
+            print("world reset: old worlds removed" + (": " + ", ".join(removed) if removed else ""))
+            return 0
         restored = []
         restored_files = []
         for name in sorted(os.listdir(tmp)):
@@ -110,7 +163,7 @@ def restore(server_dir, tar_path):
 
 def main():
     if len(sys.argv) < 2:
-        print("usage: world_store.py backup <server_dir> <out_tar> | restore <server_dir> <tar>")
+        print("usage: world_store.py backup <server_dir> <out_tar> | restore <server_dir> <tar> | clear <out_tar>")
         return 2
     command = sys.argv[1]
     try:
@@ -118,6 +171,8 @@ def main():
             return backup(sys.argv[2], sys.argv[3])
         if command == "restore" and len(sys.argv) == 4:
             return restore(sys.argv[2], sys.argv[3])
+        if command == "clear" and len(sys.argv) == 3:
+            return clear(sys.argv[2])
     except (OSError, tarfile.TarError) as exc:
         print("world_store error:", exc)
         return 1

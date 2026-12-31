@@ -13,6 +13,7 @@ import socket
 import sqlite3
 import struct
 import subprocess
+import sys
 import threading
 import time
 from http import cookies
@@ -20,6 +21,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 ROOT = os.path.realpath(os.environ.get("PANEL_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+SCRIPTS_DIR = os.path.join(ROOT, "scripts")
+if SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, SCRIPTS_DIR)
+import server_version  # noqa: E402
+import world_store  # noqa: E402
+
 PANEL_DIR = os.path.join(ROOT, "panel")
 HOST = os.environ.get("PANEL_HOST", "127.0.0.1")
 PORT = int(os.environ.get("PANEL_PORT", "8080"))
@@ -49,6 +56,18 @@ DELETED_FILE = os.path.join(STORE_DIR, "deleted.json")
 REVISION_FILE = os.path.join(STORE_DIR, "revision")
 FILES_STORE = os.path.join(STORE_DIR, "files")
 NLOGIN_DB = os.path.join(ROOT, "velocity", "plugins", "nlogin", "nlogin.db")
+SELECTION_FILE = os.path.join(STORE_DIR, "server-selection.json")
+VERSION_JOB = {
+    "status": "idle",
+    "step": "",
+    "message": "",
+    "software": "",
+    "version": "",
+    "target": "",
+    "started_at": None,
+    "finished_at": None,
+}
+VERSION_JOB_LOCK = threading.Lock()
 COOKIE_NAME = "panel_session"
 SESSION_TTL = 12 * 3600
 ALLOWED_ROOTS = ("server", "velocity", "limbo")
@@ -56,7 +75,7 @@ PLUGIN_DIRS = ("server/plugins", "velocity/plugins")
 ALL_PERMS = [
     "console_view", "console_command", "server_control",
     "files_view", "files_edit", "files_upload", "files_delete",
-    "plugins_view", "plugins_manage",
+    "plugins_view", "plugins_manage", "versions_manage",
 ]
 PERM_IMPLIES = {
     "console_command": ["console_view"],
@@ -65,6 +84,7 @@ PERM_IMPLIES = {
     "files_upload": ["files_view"],
     "files_delete": ["files_view"],
     "plugins_manage": ["plugins_view"],
+    "versions_manage": ["server_control"],
 }
 LEGACY_VIEW_PERMS = ["console_view", "files_view", "plugins_view"]
 UPLOAD_LIMIT = 60 * 1024 * 1024
@@ -295,7 +315,7 @@ def fmt_proc_role(pid):
 
 
 PROC_META = {
-    "paper": {"name": "Paper 1.21.11", "port": 25565},
+    "paper": {"name": "Survival Server", "port": 25565},
     "velocity": {"name": "Velocity Proxy", "port": 25567},
     "limbo": {"name": "NanoLimbo Auth", "port": 25566},
     "panel": {"name": "Control Panel", "port": 8080},
@@ -652,6 +672,212 @@ def run_console_command(command):
         return False, f"Could not reach the Paper server: {exc}"
 
 
+# ------------------------------------------------------------------ versions
+def current_selection():
+    data = read_json_file(SELECTION_FILE, None)
+    if isinstance(data, dict):
+        software = str(data.get("software") or "").strip().lower()
+        version = str(data.get("version") or "").strip()
+        if software in server_version.SOFTWARE and server_version.RELEASE_RE.fullmatch(version):
+            return {
+                "software": software,
+                "version": version,
+                "updated_at": data.get("updated_at"),
+                "display": server_version.display_name(software, version),
+            }
+    sel = dict(server_version.DEFAULT)
+    return {
+        "software": sel["software"],
+        "version": sel["version"],
+        "updated_at": None,
+        "display": server_version.display_name(sel["software"], sel["version"]),
+    }
+
+
+def version_job_snapshot():
+    with VERSION_JOB_LOCK:
+        return dict(VERSION_JOB)
+
+
+def set_version_job(**fields):
+    with VERSION_JOB_LOCK:
+        VERSION_JOB.update(fields)
+        return dict(VERSION_JOB)
+
+
+def version_payload():
+    selection = current_selection()
+    running = any(p["role"] == "paper" for p in scan_processes())
+    software = []
+    versions = {}
+    for key, meta in server_version.SOFTWARE.items():
+        software.append({"id": key, "name": meta["name"], "note": meta.get("note", "")})
+        versions[key] = server_version.fast_versions(key)
+    return {
+        "now": utc_now(),
+        "server": {"id": "paper", "name": "Survival", "running": running},
+        "servers": [
+            {
+                "id": "paper", "name": "Survival", "changeable": True,
+                "type": selection["display"],
+                "note": "You can change the software and Minecraft version of this server.",
+            },
+            {
+                "id": "velocity", "name": "Proxy", "changeable": False,
+                "type": "Velocity 3.5.0 + EaglerXServer",
+                "note": "Fixed. The Proxy is the public entry point for Java and browser players.",
+            },
+            {
+                "id": "limbo", "name": "Auth", "changeable": False,
+                "type": "NanoLimbo 1.12.0 + nLogin",
+                "note": "Fixed. The Auth server holds players for /register and /login.",
+            },
+        ],
+        "software": software,
+        "versions": versions,
+        "current": selection,
+        "delete_items": [
+            "server/plugins (all plugins and plugin configs)",
+            "server/logs",
+            "server/versions",
+            "all world folders",
+            "server/bukkit.yml",
+            "server/server.jar",
+        ],
+        "keep_items": [
+            "server/config folder",
+            "server/server.properties",
+            "other server files you did not delete",
+        ],
+        "job": version_job_snapshot(),
+    }
+
+
+def write_control(server, action):
+    os.makedirs(CONTROL_DIR, exist_ok=True)
+    atomic_write(os.path.join(CONTROL_DIR, server + ".cmd"), action.encode("utf-8"))
+
+
+def paper_running():
+    return any(p["role"] == "paper" for p in scan_processes())
+
+
+def collect_files_under(rel):
+    base = os.path.join(ROOT, *rel.split("/"))
+    rels = []
+    if os.path.isdir(base):
+        for root_dir, _, files in os.walk(base):
+            for name in files:
+                rels.append(os.path.relpath(os.path.join(root_dir, name), ROOT).replace(os.sep, "/"))
+    elif os.path.isfile(base):
+        rels.append(rel)
+    return rels
+
+
+def stored_files_under(rel):
+    base = os.path.join(FILES_STORE, *rel.split("/"))
+    rels = []
+    if os.path.isdir(base):
+        for root_dir, _, files in os.walk(base):
+            for name in files:
+                rels.append(os.path.relpath(os.path.join(root_dir, name), FILES_STORE).replace(os.sep, "/"))
+    return rels
+
+
+def remove_path(path):
+    if os.path.isdir(path) and not os.path.islink(path):
+        shutil.rmtree(path)
+    elif os.path.exists(path) or os.path.islink(path):
+        os.remove(path)
+
+
+def start_version_swap(software, version):
+    server_dir = os.path.join(ROOT, "server")
+    jar_path = os.path.join(server_dir, "server.jar")
+    download_path = os.path.join(server_dir, "server.jar.download")
+    target = server_version.display_name(software, version)
+    stopped_for_swap = False
+    set_version_job(
+        status="running", step="download", message=f"Downloading {target}...",
+        software=software, version=version, target=target,
+        started_at=utc_now(), finished_at=None,
+    )
+    try:
+        os.makedirs(server_dir, exist_ok=True)
+        # Download under a different name first, so the old server keeps its jar.
+        server_version.download(software, version, download_path)
+
+        set_version_job(step="stop", message="Stopping the Survival server...")
+        if paper_running():
+            stopped_for_swap = True
+            write_control("paper", "stop")
+            deadline = time.time() + 80
+            while time.time() < deadline and paper_running():
+                time.sleep(1)
+            if paper_running():
+                raise RuntimeError("The Survival server did not stop in time. Nothing was deleted.")
+
+        set_version_job(step="delete", message="Deleting plugins, logs, versions, world folders, bukkit.yml and server.jar...")
+        removed_rels = []
+        for rel in ("server/plugins", "server/logs", "server/versions", "server/bukkit.yml"):
+            removed_rels.extend(collect_files_under(rel))
+        if os.path.isfile(jar_path):
+            removed_rels.append("server/server.jar")
+        worlds = world_store.world_folders(server_dir)
+        for world in worlds:
+            removed_rels.extend(stored_files_under("server/" + world))
+        # server/config and server/server.properties stay until a person deletes them.
+        for rel in ("server/plugins", "server/logs", "server/versions", "server/bukkit.yml"):
+            remove_path(os.path.join(ROOT, *rel.split("/")))
+        for world in worlds:
+            remove_path(os.path.join(server_dir, world))
+        remove_path(jar_path)
+        removed_rels = [
+            r for r in removed_rels
+            if not r.startswith("server/config/") and r != "server/server.properties"
+        ]
+        if removed_rels:
+            persist_deleted(sorted(set(removed_rels)))
+        try:
+            os.makedirs(WORK_DIR, exist_ok=True)
+            with open(os.path.join(WORK_DIR, "world-reset.requested"), "w", encoding="utf-8") as handle:
+                handle.write(utc_now() + "\n")
+        except OSError:
+            pass
+
+        set_version_job(step="install", message=f"Installing {target}...")
+        os.replace(download_path, jar_path)
+        with LOCK:
+            server_version.save_selection(SELECTION_FILE, software, version)
+            bump_revision()
+
+        set_version_job(step="start", message="Starting the Survival server...")
+        write_control("paper", "start")
+        deadline = time.time() + 30
+        while time.time() < deadline and not paper_running():
+            time.sleep(1)
+        set_version_job(
+            status="done", step="done",
+            message=f"{target} is installed. The Survival server is starting.",
+            finished_at=utc_now(),
+        )
+    except Exception as exc:  # noqa: BLE001
+        try:
+            remove_path(download_path)
+        except OSError:
+            pass
+        if stopped_for_swap and not paper_running() and os.path.isfile(jar_path):
+            try:
+                write_control("paper", "start")
+            except OSError:
+                pass
+        set_version_job(
+            status="failed", step="failed",
+            message=f"Install failed: {exc}",
+            finished_at=utc_now(),
+        )
+
+
 def overview():
     procs = scan_processes()
     by_role = {p["role"]: p for p in procs}
@@ -673,11 +899,12 @@ def overview():
     w = world_info()
     nlog = nlogin_status()
     counts = plugins_count()
+    selection = current_selection()
     servers = [
         {
             "console": "paper",
             "name": "Eaglercraft Survival",
-            "type": "Paper 1.21.11",
+            "type": selection["display"],
             "memory_limit_bytes": parse_size(HEAP_LIMITS["paper"]),
             "memory_limit_label": HEAP_LIMITS["paper"],
             "running": "paper" in by_role,
@@ -754,6 +981,7 @@ def overview():
             "nlogin_modified": nlog["modified"],
         },
         "plugins": counts,
+        "server_version": selection,
     }
 
 
@@ -890,6 +1118,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(plugin_lists())
             if path == "/api/users":
                 return self.api_users(user)
+            if path == "/api/version":
+                if not has_perm(user, "versions_manage"):
+                    return self.send_error_json(403, "You do not have permission to change the server version.")
+                return self.send_json(version_payload())
             return self.send_error_json(404, "Not found.")
         except BrokenPipeError:
             pass
@@ -936,6 +1168,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_user_perms(user)
             if path == "/api/userdelete":
                 return self.api_user_delete(user)
+            if path == "/api/version/swap":
+                return self.api_version_swap(user)
             self.read_body(4096)
             return self.send_error_json(404, "Not found.")
         except BrokenPipeError:
@@ -1123,6 +1357,44 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 pass
         return self.send_json({"ok": True, "server": server, "action": action})
+
+    # ---------------- versions
+    def api_version_swap(self, user):
+        if not has_perm(user, "versions_manage"):
+            self.read_body(4096)
+            return self.send_error_json(403, "You do not have permission to change the server version.")
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        server = str(data.get("server", "paper")).strip().lower()
+        if server != "paper":
+            return self.send_error_json(400, "The version can only be changed for the Survival server. The Proxy and Auth servers are fixed.")
+        software = str(data.get("software", "")).strip().lower()
+        version = str(data.get("version", "")).strip()
+        if software not in server_version.SOFTWARE:
+            return self.send_error_json(400, "Unknown server software.")
+        if not server_version.RELEASE_RE.fullmatch(version):
+            return self.send_error_json(400, "Choose a Minecraft version.")
+        available = server_version.fast_versions(software)
+        if version not in available:
+            return self.send_error_json(400, f"{server_version.software_name(software)} {version} is not available.")
+        with VERSION_JOB_LOCK:
+            if VERSION_JOB.get("status") == "running":
+                return self.send_error_json(409, "A version install is already running. Wait for it to finish.")
+            VERSION_JOB.clear()
+            VERSION_JOB.update({
+                "status": "running",
+                "step": "starting",
+                "message": "Starting the install...",
+                "software": software,
+                "version": version,
+                "target": server_version.display_name(software, version),
+                "started_at": utc_now(),
+                "finished_at": None,
+            })
+        threading.Thread(target=start_version_swap, args=(software, version), daemon=True).start()
+        return self.send_json({"ok": True, "job": version_job_snapshot()}, 202)
 
     # ---------------- files
     def list_entries(self, rel):
@@ -1430,6 +1702,7 @@ def main():
     os.makedirs(STORE_DIR, exist_ok=True)
     os.makedirs(FILES_STORE, exist_ok=True)
     seed_admin()
+    threading.Thread(target=server_version.prefetch, daemon=True).start()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     print(f"[panel] SleepyPanel listening on http://{HOST}:{PORT} (root {ROOT}, store {STORE_DIR})", flush=True)
     try:
