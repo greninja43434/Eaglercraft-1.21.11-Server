@@ -328,6 +328,24 @@ restore_world() {
     rm -rf "$tmp"
 }
 
+# Required files that must exist before Paper or Purpur can start. A saved
+# deletion can remove them (for example eula.txt), so check them at boot.
+prepare_server_files() {
+    mkdir -p "$ROOT/server"
+    if [ ! -f "$ROOT/server/eula.txt" ] || ! grep -qi '^eula=true' "$ROOT/server/eula.txt"; then
+        printf 'eula=true\n' > "$ROOT/server/eula.txt"
+        log "Set eula=true in server/eula.txt"
+    fi
+    if [ ! -f "$ROOT/server/spigot.yml" ]; then
+        if git -C "$ROOT" show HEAD:server/spigot.yml > "$ROOT/server/spigot.yml" 2>/dev/null; then
+            log "Restored server/spigot.yml from the repository"
+        else
+            printf 'settings:\n  bungeecord: true\n' > "$ROOT/server/spigot.yml"
+            log "Created server/spigot.yml with bungeecord: true"
+        fi
+    fi
+}
+
 rcon_cmd() {
     python3 "$ROOT/scripts/rcon_cmd.py" 127.0.0.1 25575 "$RCON_PASSWORD" "$1" 2>/dev/null
 }
@@ -550,6 +568,8 @@ if ! wait "$DEPS_PID"; then
     log "ERROR: dependency download failed"
     exit 1
 fi
+
+prepare_server_files
 
 # ------------------------------------------------------- enable Paper RCON (local only)
 RCON_PASSWORD="$(tr -dc 'A-Za-z0-9' </dev/urandom | head -c 24)"
