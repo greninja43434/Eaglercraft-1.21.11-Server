@@ -1670,7 +1670,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.read_json()
         except ValueError as exc:
             return self.send_error_json(400, str(exc))
-        if not has_perm(user, "files_edit"):
+        if not (has_perm(user, "files_edit") or has_perm(user, "files_upload")):
             return self.send_error_json(403, "You do not have permission to create folders.")
         safe = safe_rel(str(data.get("path", "")).strip())
         if not safe:

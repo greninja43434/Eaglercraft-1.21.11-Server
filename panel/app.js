@@ -161,6 +161,7 @@ function applyUserToUi() {
   $('#newFileBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
   $('#newDirBtn').classList.toggle('hidden', !can('files_edit') || !state.path);
   $('#uploadBtn').classList.toggle('hidden', !can('files_upload') || !state.path);
+  $('#uploadFolderBtn').classList.toggle('hidden', !can('files_upload') || !state.path);
   const canDelete = can('files_delete') || can('plugins_manage');
   $('#selectAllBtn').classList.toggle('hidden', !canDelete || !state.path);
   $('#deleteSelBtn').classList.toggle('hidden', !canDelete || !state.path);
@@ -627,6 +628,54 @@ async function uploadFileTo(dir, file, overwrite, onProgress) {
     method: 'POST', body: file, headers: { 'X-Filename': encodeURIComponent(file.name) }
   });
 }
+async function ensureUploadFolder(path, made) {
+  if (made.has(path)) return;
+  try {
+    await api('/api/mkdir', { method: 'POST', body: JSON.stringify({ path }) });
+  } catch (e) {
+    if (e.status !== 409) throw e;
+  }
+  made.add(path);
+}
+async function handleFolderUpload(dir, files) {
+  const list = files.map((f) => ({ file: f, rel: (f.webkitRelativePath || f.name).replace(/\\/g, '/') }));
+  const total = list.length;
+  const made = new Set();
+  let overwriteAll = false;
+  let askedOverwrite = false;
+  let done = 0;
+  try {
+    for (let i = 0; i < total; i++) {
+      const { file, rel } = list[i];
+      const parts = rel.split('/').filter(Boolean);
+      const fileName = parts.pop();
+      if (!fileName) continue;
+      let targetDir = dir;
+      for (const part of parts) {
+        targetDir += '/' + part;
+        await ensureUploadFolder(targetDir, made);
+      }
+      toast('Uploading folder: ' + (i + 1) + '/' + total + ' ' + fileName);
+      try {
+        await uploadFileTo(targetDir, file, overwriteAll, null);
+      } catch (e) {
+        if (e.status !== 409) throw e;
+        if (!askedOverwrite) {
+          askedOverwrite = true;
+          overwriteAll = confirm('Some files in this folder already exist. Overwrite them?');
+        }
+        if (!overwriteAll) { toast('Folder upload stopped', true); break; }
+        await uploadFileTo(targetDir, file, true, null);
+      }
+      done++;
+    }
+    if (done > 0) toast('Uploaded folder: ' + done + ' file' + (done === 1 ? '' : 's'));
+  } catch (e) {
+    toast('Folder upload failed after ' + done + ' files: ' + e.message, true);
+  }
+  if (state.tab === 'plugins') loadPlugins();
+  else loadFiles(state.path);
+}
 async function handleUpload(dir, file) {
   const big = file.size > 2 * 1024 * 1024;
   const onProgress = big ? (p) => toast('Uploading ' + file.name + ' ' + Math.round(p * 100) + '%') : null;
@@ -937,6 +986,19 @@ function bindApp() {
     ev.target.value = '';
     if (!file || !state.uploadDir) return;
     handleUpload(state.uploadDir, file);
+  });
+  $('#uploadFolderBtn').addEventListener('click', () => {
+    if (!can('files_upload')) { toast('You do not have permission to upload files', true); return; }
+    if (!state.path) { toast('Open a folder first', true); return; }
+    state.uploadDir = state.path;
+    state.uploadToPlugins = false;
+    $('#uploadFolderInput').click();
+  });
+  $('#uploadFolderInput').addEventListener('change', (ev) => {
+    const files = Array.from(ev.target.files || []);
+    ev.target.value = '';
+    if (!files.length || !state.uploadDir) return;
+    handleFolderUpload(state.uploadDir, files);
   });
   $('#selectAllBtn').addEventListener('click', toggleSelectAll);
   $('#deleteSelBtn').addEventListener('click', deleteSelected);
