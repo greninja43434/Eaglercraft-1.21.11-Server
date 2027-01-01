@@ -52,7 +52,7 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - The Vercel function (`vercel/api/[...path].js`) reads the current live panel link from the `status` branch and forwards requests to it. Login, console, files and plugin uploads work from the fixed link while the server is online.
 - The top status bar (`vercel/status-bar.js`) shows the current Java IP, browser link and live panel link every 8 seconds, and marks a new panel link with `NEW`.
 - When the server is starting, offline or stopped, the Vercel link shows the true state and reloads itself when the panel is reachable again. If the status is not updated for 4 minutes, the Vercel link shows STOPPED instead of an old ONLINE status.
-- Vercel limits request bodies to 4.5 MB. Upload plugin jars larger than that through the direct live panel link.
+- Vercel limits request bodies to 4.5 MB. The panel sends files larger than 2 MB in 2 MB parts, so uploads up to 200 MB work through the fixed Vercel link. Files above 200 MB are rejected.
 
 ## Limits to know
 - A GitHub Actions job stops after 6 hours at most. Each run stops itself cleanly at 5 hours 40 minutes and asks GitHub to start the next run, so the server is down only while the new job boots (about 1 to 2 minutes). The watchdog closes longer gaps within 5 minutes.

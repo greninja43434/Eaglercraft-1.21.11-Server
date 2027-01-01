@@ -88,6 +88,10 @@ PERM_IMPLIES = {
 }
 LEGACY_VIEW_PERMS = ["console_view", "files_view", "plugins_view"]
 UPLOAD_LIMIT = 60 * 1024 * 1024
+CHUNK_UPLOAD_LIMIT = 200 * 1024 * 1024
+CHUNK_MAX_REQUEST = 4 * 1024 * 1024
+CHUNK_MAX_PARTS = 100
+UPLOAD_TMP_DIR = os.path.join(WORK_DIR, "uploads")
 LOCK = threading.RLock()
 SESSIONS = {}
 FAILED_LOGINS = {}
@@ -1054,6 +1058,17 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Request is too large.")
         return self.rfile.read(length) if length else b""
 
+    def discard_body(self, limit=4 * 1024 * 1024):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if 0 < length <= limit:
+            try:
+                self.rfile.read(length)
+            except OSError:
+                pass
+
     def read_json(self):
         raw = self.read_body(2 * 1024 * 1024)
         try:
@@ -1158,6 +1173,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_file_save(user)
             if path == "/api/upload":
                 return self.api_upload(query, user)
+            if path == "/api/upload-chunk":
+                return self.api_upload_chunk(query, user)
+            if path == "/api/upload-finish":
+                return self.api_upload_finish(query, user)
             if path == "/api/mkdir":
                 return self.api_mkdir(user)
             if path == "/api/delete":
@@ -1544,6 +1563,107 @@ class Handler(BaseHTTPRequestHandler):
         rel = safe_dir + "/" + filename
         persist_saved(rel)
         return self.send_json({"ok": True, "path": rel, "size": len(body)})
+
+    def upload_params(self, query):
+        path = (query.get("path") or [""])[0].strip()
+        filename = (query.get("filename") or [""])[0].strip()
+        upload_id = (query.get("id") or [""])[0].strip()
+        overwrite = (query.get("overwrite") or ["0"])[0] == "1"
+        try:
+            total = int((query.get("total") or ["0"])[0])
+        except ValueError:
+            total = 0
+        return path, filename, upload_id, overwrite, total
+
+    def upload_precheck(self, path, filename, upload_id, overwrite, total, user):
+        needed = "plugins_manage" if path.strip("/") in PLUGIN_DIRS else "files_upload"
+        if not has_perm(user, needed):
+            return None, "You do not have permission to upload here."
+        safe_dir = safe_rel(path)
+        if not safe_dir:
+            return None, "Upload folder is not allowed."
+        if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", upload_id or ""):
+            return None, "Upload id is not valid."
+        if not re.fullmatch(r"[^/\\\x00-\x1f]{1,120}", filename or "") or filename in (".", ".."):
+            return None, "File name is not allowed."
+        if total < 1 or total > CHUNK_MAX_PARTS:
+            return None, "Upload has too many parts."
+        target_dir = os.path.join(ROOT, *safe_dir.split("/"))
+        if not os.path.isdir(target_dir):
+            return None, "Upload folder does not exist."
+        target = os.path.join(target_dir, filename)
+        if os.path.isdir(target):
+            return None, "A folder has that name."
+        if os.path.exists(target) and not overwrite:
+            return None, "A file with that name already exists."
+        return (safe_dir, target_dir, target, os.path.join(UPLOAD_TMP_DIR, upload_id)), None
+
+    def api_upload_chunk(self, query, user):
+        path, filename, upload_id, overwrite, total = self.upload_params(query)
+        found, error = self.upload_precheck(path, filename, upload_id, overwrite, total, user)
+        if error:
+            self.discard_body(CHUNK_MAX_REQUEST)
+            status = 403 if error.startswith("You do not") else (409 if "already exists" in error else (404 if "does not exist" in error else 400))
+            return self.send_error_json(status, error)
+        safe_dir, target_dir, target, chunk_dir = found
+        try:
+            index = int((query.get("index") or ["-1"])[0])
+        except ValueError:
+            index = -1
+        if index < 0 or index >= total:
+            self.discard_body(CHUNK_MAX_REQUEST)
+            return self.send_error_json(400, "Upload part number is not valid.")
+        try:
+            body = self.read_body(CHUNK_MAX_REQUEST)
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        if not body:
+            return self.send_error_json(400, "Upload part is empty.")
+        try:
+            os.makedirs(chunk_dir, exist_ok=True)
+            atomic_write(os.path.join(chunk_dir, f"{index:04d}.part"), body)
+        except OSError as exc:
+            return self.send_error_json(500, f"Could not save the upload part: {exc}")
+        return self.send_json({"ok": True, "index": index, "total": total, "size": len(body)})
+
+    def api_upload_finish(self, query, user):
+        self.discard_body(4096)
+        path, filename, upload_id, overwrite, total = self.upload_params(query)
+        found, error = self.upload_precheck(path, filename, upload_id, overwrite, total, user)
+        if error:
+            status = 403 if error.startswith("You do not") else (409 if "already exists" in error else (404 if "does not exist" in error else 400))
+            return self.send_error_json(status, error)
+        safe_dir, target_dir, target, chunk_dir = found
+        if not os.path.isdir(chunk_dir):
+            return self.send_error_json(404, "Upload parts were not found. Try the upload again.")
+        total_size = 0
+        for i in range(total):
+            part = os.path.join(chunk_dir, f"{i:04d}.part")
+            if not os.path.isfile(part):
+                return self.send_error_json(400, f"Upload part {i + 1} is missing. Try again.")
+            total_size += os.path.getsize(part)
+        if total_size > CHUNK_UPLOAD_LIMIT:
+            shutil.rmtree(chunk_dir, ignore_errors=True)
+            return self.send_error_json(400, "File is too large (limit 200 MB).")
+        tmp = target + ".upload." + secrets.token_hex(4)
+        try:
+            with open(tmp, "wb") as out:
+                for i in range(total):
+                    with open(os.path.join(chunk_dir, f"{i:04d}.part"), "rb") as src:
+                        shutil.copyfileobj(src, out)
+            os.replace(tmp, target)
+        except OSError as exc:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+            return self.send_error_json(500, f"Could not finish the upload: {exc}")
+        finally:
+            shutil.rmtree(chunk_dir, ignore_errors=True)
+        rel = safe_dir + "/" + filename
+        persist_saved(rel)
+        return self.send_json({"ok": True, "path": rel, "size": total_size})
 
     def api_mkdir(self, user):
         try:

@@ -594,20 +594,50 @@ async function loadPlugins() {
     toast(e.message, true);
   }
 }
-async function uploadFileTo(dir, file, overwrite) {
+async function uploadLargeFile(dir, file, overwrite, onProgress) {
+  const chunkSize = 2 * 1024 * 1024;
+  const total = Math.max(1, Math.ceil(file.size / chunkSize));
+  const id = 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  const base = '/api/upload-chunk?path=' + encodeURIComponent(dir)
+    + '&id=' + encodeURIComponent(id) + '&total=' + total
+    + '&filename=' + encodeURIComponent(file.name) + '&overwrite=' + (overwrite ? '1' : '0');
+  for (let i = 0; i < total; i++) {
+    const blob = file.slice(i * chunkSize, Math.min(file.size, (i + 1) * chunkSize));
+    const res = await fetch(base + '&index=' + i, {
+      method: 'POST', credentials: 'same-origin', body: blob,
+      headers: { 'X-Panel-Request': '1', 'Content-Type': 'application/octet-stream' }
+    });
+    const ct = res.headers.get('content-type') || '';
+    const data = ct.includes('application/json') ? await res.json() : await res.text();
+    if (!res.ok) {
+      const err = new Error((data && data.error) || ('Request failed (' + res.status + ')'));
+      err.status = res.status;
+      throw err;
+    }
+    if (onProgress) onProgress((i + 1) / total);
+  }
+  const finish = '/api/upload-finish?path=' + encodeURIComponent(dir)
+    + '&id=' + encodeURIComponent(id) + '&total=' + total
+    + '&filename=' + encodeURIComponent(file.name) + '&overwrite=' + (overwrite ? '1' : '0');
+  return api(finish, { method: 'POST', body: '' });
+}
+async function uploadFileTo(dir, file, overwrite, onProgress) {
+  if (file.size > 2 * 1024 * 1024) return uploadLargeFile(dir, file, overwrite, onProgress);
   return api('/api/upload?path=' + encodeURIComponent(dir) + (overwrite ? '&overwrite=1' : ''), {
     method: 'POST', body: file, headers: { 'X-Filename': encodeURIComponent(file.name) }
   });
 }
 async function handleUpload(dir, file) {
+  const big = file.size > 2 * 1024 * 1024;
+  const onProgress = big ? (p) => toast('Uploading ' + file.name + ' ' + Math.round(p * 100) + '%') : null;
   try {
-    await uploadFileTo(dir, file, false);
+    await uploadFileTo(dir, file, false, onProgress);
     toast('Uploaded ' + file.name);
   } catch (e) {
     if (e.status === 409) {
       if (!confirm('A file with that name already exists. Overwrite ' + file.name + '?')) return;
       try {
-        await uploadFileTo(dir, file, true);
+        await uploadFileTo(dir, file, true, onProgress);
         toast('Overwritten ' + file.name);
       } catch (e2) {
         toast(e2.message, true);
