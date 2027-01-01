@@ -29,6 +29,7 @@ const state = {
   editorPath: null, uploadDir: null, uploadToPlugins: false, overview: null,
   usersData: null, powerBusy: false,
   versionData: null, versionTimer: null, versionSoftware: null, versionVersion: null, versionBusy: false,
+  moveSrc: null, movePath: '',
   history: { cpu: [], mem: [], net: [] }
 };
 
@@ -509,6 +510,7 @@ async function loadFiles(path) {
   errEl.classList.add('hidden');
   applyUserToUi();
   const canDelete = can('files_delete') || can('plugins_manage');
+  const canMove = can('files_edit') || can('plugins_manage');
   $('#filesTable').classList.toggle('no-select', !canDelete);
   try {
     const d = await api('/api/files?path=' + encodeURIComponent(state.path));
@@ -522,10 +524,11 @@ async function loadFiles(path) {
       const nameBtn = e.is_dir
         ? `<button type="button" class="link" data-dir="${esc(p)}"><span class="file-ico dir">${ICON.folder}</span>${esc(e.name)}</button>`
         : `<button type="button" class="link" data-file="${esc(p)}"><span class="file-ico">${ICON.file}</span>${esc(e.name)}</button>`;
+      const move = canMove ? `<button class="btn tiny" type="button" data-move="${esc(p)}">Move</button> ` : '';
       const dl = e.is_dir || !can('files_view') ? '' : `<a class="btn tiny" href="/api/file?raw=1&path=${encodeURIComponent(p)}">Download</a> `;
       const del = (!e.is_dir && can('files_delete')) ? `<button class="btn tiny danger" type="button" data-del="${esc(p)}">Delete</button>` : '';
       const check = `<td class="sel-col"><input type="checkbox" data-check="${esc(p)}" aria-label="Select ${esc(e.name)}"></td>`;
-      rows.push(`<tr>${check}<td>${nameBtn}</td><td>${e.is_dir ? '—' : fmtBytes(e.size)}</td><td>${esc(fmtTime(e.modified))}</td><td class="right">${dl}${del}</td></tr>`);
+      rows.push(`<tr>${check}<td>${nameBtn}</td><td>${e.is_dir ? '—' : fmtBytes(e.size)}</td><td>${esc(fmtTime(e.modified))}</td><td class="right">${move}${dl}${del}</td></tr>`);
     }
     $('#fileRows').innerHTML = rows.join('') || '<tr><td colspan="5" class="muted">Empty folder</td></tr>';
   } catch (e) {
@@ -579,6 +582,79 @@ async function deletePath(path) {
   } catch (e) {
     toast(e.message, true);
     return false;
+  }
+}
+
+// ------------------------------------------------------------------ move
+function renderMoveBreadcrumb() {
+  const parts = state.movePath ? state.movePath.split('/') : [];
+  let acc = '';
+  const html = ['<button type="button" class="link" data-move-dir="">Files</button>'];
+  for (const part of parts) {
+    acc = acc ? acc + '/' + part : part;
+    html.push('<span class="crumb-sep">/</span>', `<button type="button" class="link" data-move-dir="${esc(acc)}">${esc(part)}</button>`);
+  }
+  $('#movePath').innerHTML = html.join('');
+}
+function moveBlockReason(dest) {
+  const src = state.moveSrc || '';
+  if (!src) return 'Choose an item to move.';
+  if (dest === parentPath(src)) return 'The item is already in this folder.';
+  if (dest === src || dest.startsWith(src + '/')) return 'Pick a folder that is not inside the item.';
+  return '';
+}
+function updateMoveConfirm() {
+  const reason = moveBlockReason(state.movePath);
+  const btn = $('#moveConfirm');
+  btn.disabled = !!reason;
+  const name = state.moveSrc ? state.moveSrc.split('/').pop() : 'item';
+  $('#moveInfo').textContent = reason || ('Move ' + name + ' to ' + (state.movePath ? state.movePath + '/' : 'Files') + ' ?');
+}
+async function loadMoveFolders(path) {
+  state.movePath = path || '';
+  const errEl = $('#moveError');
+  errEl.classList.add('hidden');
+  try {
+    const d = await api('/api/files?path=' + encodeURIComponent(state.movePath));
+    const dirs = (d.entries || []).filter((e) => e.is_dir);
+    renderMoveBreadcrumb();
+    const rows = [];
+    if (state.movePath) {
+      rows.push(`<tr><td colspan="2"><button type="button" class="link" data-move-dir="${esc(parentPath(state.movePath))}">&larr; Up one folder</button></td></tr>`);
+    }
+    for (const e of dirs) {
+      const p = (state.movePath ? state.movePath + '/' : '') + e.name;
+      rows.push(`<tr><td><button type="button" class="link" data-move-dir="${esc(p)}"><span class="file-ico dir">${ICON.folder}</span>${esc(e.name)}</button></td><td class="right"><button class="btn tiny" type="button" data-move-here="${esc(p)}">Move here</button></td></tr>`);
+    }
+    $('#moveRows').innerHTML = rows.join('') || '<tr><td colspan="2" class="muted">No subfolders here. Use Move here to pick this folder.</td></tr>';
+    updateMoveConfirm();
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.classList.remove('hidden');
+  }
+}
+async function openMove(path) {
+  state.moveSrc = path;
+  state.movePath = state.path;
+  $('#moveTitle').textContent = 'Move ' + path.split('/').pop();
+  $('#moveError').classList.add('hidden');
+  $('#moveModal').classList.remove('hidden');
+  await loadMoveFolders(state.path);
+}
+async function confirmMove(dest) {
+  const target = dest !== undefined ? dest : state.movePath;
+  const reason = moveBlockReason(target);
+  if (reason) { toast(reason, true); return; }
+  const errEl = $('#moveError');
+  errEl.classList.add('hidden');
+  try {
+    const r = await api('/api/move', { method: 'POST', body: JSON.stringify({ path: state.moveSrc, dest: target }) });
+    $('#moveModal').classList.add('hidden');
+    toast('Moved to ' + r.dest);
+    loadFiles(state.path);
+  } catch (e) {
+    errEl.textContent = e.message;
+    errEl.classList.remove('hidden');
   }
 }
 
@@ -1014,6 +1090,8 @@ function bindApp() {
     renderVersionControls();
   });
   $('#verInstall').addEventListener('click', installVersion);
+  $('#moveClose').addEventListener('click', () => { $('#moveModal').classList.add('hidden'); });
+  $('#moveConfirm').addEventListener('click', () => confirmMove());
   document.addEventListener('change', (ev) => {
     const check = ev.target.closest ? ev.target.closest('[data-check]') : null;
     if (check) { updateFileButtons(); return; }
@@ -1025,12 +1103,15 @@ function bindApp() {
     saveUserPerms(username, perms);
   });
   document.addEventListener('click', (ev) => {
-    const t = ev.target.closest('[data-tab],[data-copy],[data-dir],[data-file],[data-del],[data-del-plugin],[data-del-user],[data-upload-dir]');
+    const t = ev.target.closest('[data-tab],[data-copy],[data-dir],[data-file],[data-del],[data-move],[data-move-dir],[data-move-here],[data-del-plugin],[data-del-user],[data-upload-dir]');
     if (!t) return;
     if (t.dataset.tab) switchTab(t.dataset.tab);
     if (t.dataset.copy !== undefined) copyText(t.dataset.copy);
     if (t.dataset.dir !== undefined) loadFiles(t.dataset.dir);
     if (t.dataset.file) openFile(t.dataset.file);
+    if (t.dataset.move) openMove(t.dataset.move);
+    if (t.dataset.moveDir !== undefined) loadMoveFolders(t.dataset.moveDir);
+    if (t.dataset.moveHere !== undefined) confirmMove(t.dataset.moveHere);
     if (t.dataset.del) deletePath(t.dataset.del).then((ok) => { if (ok) loadFiles(state.path); });
     if (t.dataset.delPlugin) deletePath(t.dataset.delPlugin).then((ok) => { if (ok) loadPlugins(); });
     if (t.dataset.delUser) deleteUser(t.dataset.delUser);

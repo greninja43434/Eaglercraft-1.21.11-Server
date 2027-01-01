@@ -246,6 +246,18 @@
     <div class="modal-foot"><span id="editorInfo" class="muted"></span><button class="btn primary" id="editorSave" type="button">Save</button></div>
   </div>
 </div>
+<div id="moveModal" class="modal hidden">
+  <div class="modal-card move-card">
+    <div class="modal-head"><h2 id="moveTitle">Move item</h2><button class="btn small" id="moveClose" type="button">Close</button></div>
+    <div class="move-body">
+      <div id="movePath" class="breadcrumb"></div>
+      <div class="table-wrap"><table><thead><tr><th>Folder</th><th></th></tr></thead><tbody id="moveRows"></tbody></table></div>
+      <p class="muted small">Pick the folder where the item must go. The item keeps its name.</p>
+      <p id="moveError" class="form-error hidden"></p>
+    </div>
+    <div class="modal-foot"><span id="moveInfo" class="muted small"></span><button class="btn primary" id="moveConfirm" type="button">Move here</button></div>
+  </div>
+</div>
 <div id="toast" class="toast hidden"></div>
 <script src="/app.js"></script>
 </body>

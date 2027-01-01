@@ -278,6 +278,47 @@ def persist_deleted(rels):
             bump_revision()
 
 
+def persist_move(old_rels, new_rels):
+    """Save a move in panel-data: old paths deleted, new paths copied from disk."""
+    with LOCK:
+        deleted = load_deleted()
+        changed = False
+        for rel in old_rels:
+            rel = safe_rel(rel)
+            if not rel:
+                continue
+            dst = os.path.join(FILES_STORE, *rel.split("/"))
+            if os.path.isfile(dst):
+                os.remove(dst)
+                parent = os.path.dirname(dst)
+                while parent.startswith(FILES_STORE + os.sep):
+                    try:
+                        os.rmdir(parent)
+                    except OSError:
+                        break
+                    parent = os.path.dirname(parent)
+                changed = True
+            if rel not in deleted:
+                deleted.append(rel)
+                changed = True
+        for rel in new_rels:
+            rel = safe_rel(rel)
+            if not rel:
+                continue
+            src = os.path.join(ROOT, *rel.split("/"))
+            if not os.path.isfile(src):
+                continue
+            dst = os.path.join(FILES_STORE, *rel.split("/"))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
+            if rel in deleted:
+                deleted = [x for x in deleted if x != rel]
+            changed = True
+        if changed:
+            atomic_write(DELETED_FILE, (json.dumps(deleted, indent=2) + "\n").encode("utf-8"))
+            bump_revision()
+
+
 # ------------------------------------------------------------------ helpers
 ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 
@@ -1181,6 +1222,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_mkdir(user)
             if path == "/api/delete":
                 return self.api_delete(user)
+            if path == "/api/move":
+                return self.api_move(user)
             if path == "/api/usercreate":
                 return self.api_user_create(user)
             if path == "/api/userperms":
@@ -1714,6 +1757,66 @@ class Handler(BaseHTTPRequestHandler):
             os.remove(target)
         persist_deleted(removed)
         return self.send_json({"ok": True, "removed": len(removed)})
+
+    def api_move(self, user):
+        try:
+            data = self.read_json()
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
+        raw_src = str(data.get("path", "")).strip().replace("\\", "/").strip("/")
+        raw_dest = str(data.get("dest", "")).strip().replace("\\", "/").strip("/")
+        src = safe_rel(raw_src)
+        dest = safe_rel(raw_dest)
+        if not src or src in ALLOWED_ROOTS:
+            return self.send_error_json(400, "This path cannot be moved.")
+        if not dest:
+            return self.send_error_json(400, "The destination folder is not allowed.")
+
+        def in_plugins(rel):
+            return any(rel == d or rel.startswith(d + "/") for d in PLUGIN_DIRS)
+
+        if in_plugins(src) or in_plugins(dest):
+            if not has_perm(user, "plugins_manage"):
+                return self.send_error_json(403, "You do not have permission to move plugins.")
+        elif not (has_perm(user, "files_edit") or has_perm(user, "plugins_manage")):
+            return self.send_error_json(403, "You do not have permission to move files.")
+        src_abs = os.path.join(ROOT, *src.split("/"))
+        dest_abs = os.path.join(ROOT, *dest.split("/"))
+        if not os.path.exists(src_abs):
+            return self.send_error_json(404, "The item was not found.")
+        if not os.path.isdir(dest_abs):
+            return self.send_error_json(404, "The destination folder was not found.")
+        if dest == src or dest.startswith(src + "/"):
+            return self.send_error_json(400, "A folder cannot be moved inside itself.")
+        name = src.rsplit("/", 1)[-1]
+        new_rel = dest + "/" + name
+        if new_rel == src:
+            return self.send_error_json(400, "The item is already in that folder.")
+        target = safe_rel(new_rel)
+        if not target or target in ALLOWED_ROOTS:
+            return self.send_error_json(400, "The destination path is not allowed.")
+        target_abs = os.path.join(ROOT, *target.split("/"))
+        if os.path.exists(target_abs):
+            return self.send_error_json(409, "A file or folder with that name already exists in the destination.")
+        old_rels = []
+        new_rels = []
+        if os.path.isdir(src_abs) and not os.path.islink(src_abs):
+            for root_dir, _, files in os.walk(src_abs):
+                for fname in files:
+                    old_path = os.path.join(root_dir, fname)
+                    rel_part = os.path.relpath(old_path, src_abs).replace(os.sep, "/")
+                    old_rels.append(os.path.relpath(old_path, ROOT).replace(os.sep, "/"))
+                    new_rels.append(target + "/" + rel_part)
+        else:
+            old_rels.append(src)
+            new_rels.append(target)
+        try:
+            os.makedirs(os.path.dirname(target_abs), exist_ok=True)
+            shutil.move(src_abs, target_abs)
+        except OSError as exc:
+            return self.send_error_json(500, f"Could not move the item: {exc}")
+        persist_move(old_rels, new_rels)
+        return self.send_json({"ok": True, "path": src, "dest": target})
 
     # ---------------- users & permissions (admin only)
     def api_users(self, user):

@@ -54,6 +54,7 @@ The `Public Server` workflow (`.github/workflows/public-server.yml`) starts Velo
 - When the server is starting, offline or stopped, the Vercel link shows the true state and reloads itself when the panel is reachable again. If the status is not updated for 4 minutes, the Vercel link shows STOPPED instead of an old ONLINE status.
 - Vercel limits request bodies to 4.5 MB. The panel sends files larger than 2 MB in 2 MB parts, so uploads up to 200 MB work through the fixed Vercel link. Files above 200 MB are rejected.
 - Files has an **Upload folder** button. Pick a folder in the file picker; the panel creates the folders and uploads every file inside while keeping the folder structure.
+- Files has a **Move** button on each file and folder. Pick a new folder in the panel to move the item there, for example from an uploaded folder to the main server folder or to `server/plugins`. Moves are saved to `panel-data`.
 
 ## Limits to know
 - A GitHub Actions job stops after 6 hours at most. Each run stops itself cleanly at 5 hours 40 minutes and asks GitHub to start the next run, so the server is down only while the new job boots (about 1 to 2 minutes). The watchdog closes longer gaps within 5 minutes.

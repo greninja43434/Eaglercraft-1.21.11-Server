@@ -177,6 +177,9 @@ table.no-select .sel-col { display: none; }
 
 /* ---------- modal & toast ---------- */
 .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, .65); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+.modal-card.move-card { max-width: 620px; height: 72vh; }
+.move-body { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.move-body .table-wrap { flex: 1; }
 .modal-card { width: 100%; max-width: 900px; height: 82vh; background: var(--card); border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; overflow: hidden; }
 .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--line); background: var(--card-2); }
 .modal-head h2 { margin: 0; font-size: 14px; word-break: break-all; }
